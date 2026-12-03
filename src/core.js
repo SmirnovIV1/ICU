@@ -1,5 +1,5 @@
 /* Ядро: хранение, поля, отрисовка, маршрутизация */
-const APP_VER = '1.28';
+const APP_VER = '1.29';
 const LS = 'icuref1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

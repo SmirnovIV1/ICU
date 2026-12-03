@@ -123,7 +123,7 @@ function rtView(k) {
   return head + sec(R.t, `<div class="rnd">${rows}</div>`) + (r ? `<button type="button" class="btn" data-a="rtEnd" data-k="${k}">Завершить маршрут</button>` : '');
 }
 reg({
-  id: 'route', g: 'Пациент', t: 'Алгоритмы ведения по КР', s: 'сепсис, ДКА, ПРК, ЧМТ, ОРДС — пошагово',
+  id: 'route', g: 'Пациент', t: 'Алгоритмы ведения по КР', s: 'сепсис, шок, ДКА, ПРК, ЧМТ, ОРДС, отлучение — пошагово',
   sum() { const A2 = (P().routes || []).filter(r => !r.end); return A2.length ? 'идёт: ' + A2.map(r => ROUTES[r.k].t.split(' —')[0].split(':')[0]).join(', ') : ''; },
   view() {
     const k = S.set.rtSel && ROUTES[S.set.rtSel] ? S.set.rtSel : 'sepsis';
