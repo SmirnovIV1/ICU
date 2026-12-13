@@ -54,9 +54,17 @@ const YSOLO = [
 ];
 const yKeys = name => Object.keys(YK).filter(k => YK[k][1].test(name || ''));
 const myY = () => S.set.myY || [];
-function yPair(a, b) { // по ключам
-  const own = myY().find(x => (x.a === a && x.b === b) || (x.a === b && x.b === a)); if (own) return { s: own.s, t: own.t || '', src: 'own' };
-  const r = YT.find(x => (x[0] === a && x[1] === b) || (x[0] === b && x[1] === a)); return r ? { s: r[2], t: r[3], src: r[4] } : vchPair(a, b);
+function yPairSources(a,b) {
+  const local = myY().filter(x=>(x.a===a && x.b===b) || (x.a===b && x.b===a))
+    .map(x=>({s:x.s,t:[x.t,x.preparation].filter(Boolean).join(' · '),src:'own'}));
+  const row = YT.find(x=>(x[0]===a && x[1]===b) || (x[0]===b && x[1]===a));
+  const builtIn = row ? {s:row[2],t:row[3],src:row[4]} : vchPair(a,b);
+  return [...(builtIn ? [builtIn] : []),...local];
+}
+function yPair(a,b) {
+  const sources = yPairSources(a,b);
+  const order = ['I','B','U','C'];
+  return sources.reduce((first,result)=>!first || order.indexOf(result.s)<order.indexOf(first.s) ? result : first,null);
 }
 function yLine() { // что сейчас вводится внутривенно
   const L = []; const add = (n, src) => { if (n && !L.some(x => x.n.toLowerCase() === n.toLowerCase())) L.push({ n, src, k: yKeys(n) }); };
@@ -75,7 +83,7 @@ function yCheck(L) {
 }
 const YS = { I: ['несовместимы', 'bad'], B: ['не смешивать', 'warn'], U: ['зависит от концентрации', 'warn'], C: ['совместимы (по источнику)', 'ok'] };
 const ySrc = s => s === 'i' ? ins() : s === 'own' ? '<span class="bdg ra">Отделение</span>' : s === 'v' ? `${nokr()}<small class="mut">VCH 2025</small> ` : nokr();
-A.ySave = () => { const a = $('#yA').value, b = $('#yB').value, s = $('#yS').value, t = $('#yT').value.trim(); if (!a || !b || a === b) { toast('Выберите два разных препарата'); return; } (S.set.myY ||= []).push({ a, b, s, t }); save(); render(true); toast('Сохранено в данные отделения'); };
+A.ySave = () => { const a = $('#yA').value, b = $('#yB').value, s = $('#yS').value, t = $('#yT').value.trim(); if (!a || !b || a === b) { toast('Выберите два разных препарата'); return; } (S.set.myY ||= []).push({ a, b, s, t, preparation: $('#yPreparation').value.trim() }); save(); render(true); toast('Сохранено в данные отделения'); };
 A.yDel = b => { S.set.myY.splice(+b.dataset.i, 1); save(); render(true); };
 
 reg({
@@ -85,11 +93,16 @@ reg({
     const o = Object.entries(YK).map(([k, [t]]) => [k, t]).sort((x, y) => x[1].localeCompare(y[1], 'ru')); const opts = o.map(([k, t]) => `<option value="${k}">${t}</option>`).join('');
     const own = myY().length ? `<div class="rs">${myY().map((x, i) => `<div class="res ${YS[x.s][1]}"><span class="rl">${YK[x.a][0]} + ${YK[x.b][0]}${x.t ? `<small> · ${esc(x.t)}</small>` : ''}</span><span class="rv">${YS[x.s][0]} <button type="button" class="chip del" data-a="yDel" data-i="${i}" aria-label="Удалить">×</button></span></div>`).join('')}</div>` : '';
     return sec('Проверить пару', grid(sel('y_a', o, { l: 'Препарат / раствор 1', w: 1, def: 'fur' }), sel('y_b', o, { l: 'Препарат / раствор 2', w: 1, def: 'mdz' }))) + `<div id="out"></div>` +
-      det(`Данные своего отделения${myY().length ? ' (' + myY().length + ')' : ''}`, `<p class="mini">Из таблицы аптеки или клинического фармаколога. Важнее встроенной таблицы, входят в профиль отделения.</p>${own}<div class="grid"><label class="fld w"><span class="fl">Препарат 1</span><span class="fi"><select id="yA">${opts}</select></span></label><label class="fld w"><span class="fl">Препарат 2</span><span class="fi"><select id="yB">${opts}</select></span></label><label class="fld w"><span class="fl">Результат</span><span class="fi"><select id="yS"><option value="I">Несовместимы</option><option value="U">Зависит от концентрации</option><option value="C">Совместимы</option></select></span></label><label class="fld w"><span class="fl">Источник / условия</span><span class="fi"><input id="yT" type="text" placeholder="например: таблица аптеки, до 1 мг/мл"></span></label></div><button type="button" class="btn" data-a="ySave">Сохранить</button>`);
+      det(`Данные своего отделения${myY().length ? ' (' + myY().length + ')' : ''}`, `<p class="mini">Из таблицы аптеки или клинического фармаколога. Хранятся в профиле отделения. При расхождении проверьте концентрации, растворитель и источник.</p>${own}<div class="grid"><label class="fld w"><span class="fl">Препарат 1</span><span class="fi"><select id="yA">${opts}</select></span></label><label class="fld w"><span class="fl">Препарат 2</span><span class="fi"><select id="yB">${opts}</select></span></label><label class="fld w"><span class="fl">Результат</span><span class="fi"><select id="yS"><option value="I">Несовместимы</option><option value="U">Зависит от концентрации</option><option value="C">Совместимы</option></select></span></label><label class="fld w"><span class="fl">Источник / условия</span><span class="fi"><input id="yT" type="text" placeholder="например: таблица аптеки, до 1 мг/мл"></span></label><label class="fld w"><span class="fl">Концентрации и растворители</span><span class="fi"><input id="yPreparation" type="text"></span></label></div><button type="button" class="btn" data-a="ySave">Сохранить</button>`);
   },
   out() {
-    const a = get('y_a') || 'fur', b = get('y_b') || 'mdz'; const r = a === b ? null : yPair(a, b);
-    let h = a === b ? `<p class="mini">Выберите два разных препарата.</p>` : r ? `<div class="call ${YS[r.s][1]}">${ySrc(r.src)} <b>${YK[a][0]} + ${YK[b][0]}: ${YS[r.s][0]}</b>${r.t ? ' — ' + esc(r.t) : ''}${r.src === 'v' && r.s === 'C' ? ' — при стандартных концентрациях; следите за помутнением в системе' : ''}.</div>` : `<div class="call warn"><b>${YK[a][0]} + ${YK[b][0]}: данных в приложении нет.</b> Это <b>не значит, что совместимы</b> — не вводить в одну линию без проверки (таблица отделения, клинический фармаколог, Trissel / Stabilis).</div>`;
+    const a = get('y_a') || 'fur', b = get('y_b') || 'mdz';
+    const sources = a === b ? [] : yPairSources(a,b);
+    const conflict = new Set(sources.map(x=>x.s)).size > 1;
+    let h = a === b ? '<p class="mini">Выберите два разных препарата.</p>' : sources.length ? sources.map(r=>
+      `<div class="call ${conflict && r.s === 'C' ? 'info' : YS[r.s][1]}">${ySrc(r.src)} <b>${YK[a][0]} + ${YK[b][0]}: ${YS[r.s][0]}</b><p class="mini">${esc(r.t || 'Концентрация и растворитель для этой записи не указаны. Уточните в источнике.')}</p></div>`
+    ).join('') : call(`${YK[a][0]} + ${YK[b][0]} · данных в таблице нет.`,'warn');
+    if (conflict) h = call('Источники расходятся. Сопоставьте концентрации и растворители перед совместным введением.','warn') + h;
     h += YSOLO.filter(x => x[0] === a || x[0] === b).map(x => `<p class="mini">${ySrc(x[2])} ${x[1]}</p>`).join('');
     const L = yLine(); const bad = yCheck(L);
     h += L.length ? sec('Сейчас у пациента', `<p class="mini">Проверено: ${L.map(x => `<b>${esc(x.n)}</b>${x.k.length ? '' : ' <span class="mut">(нет в таблице)</span>'}`).join(', ')}.</p>` +

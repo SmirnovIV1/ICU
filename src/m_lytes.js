@@ -1,49 +1,85 @@
 /* Электролиты и КОС */
 const tbw = () => { const p = P(); return isN(p.weight) ? p.weight * C.tbwFrac(p.sex, p.age) : null; };
 
+const ABG_SOURCE = ['https://www.nejm.org/doi/full/10.1056/NEJMra1003327', 'Berend и соавт. · оценка КОС, NEJM 2014'];
+const SODIUM_SOURCE = ['https://www.nejm.org/doi/abs/10.1056/NEJM200005183422006', 'Adrogué и Madias · гипернатриемия, NEJM 2000'];
+const DM_SODIUM_SOURCE = ['https://www.endocrincentr.ru/sites/default/files/all/specialists/algoritmy_specializirovannoy_medicinskoi_pomoschi_bolnym_sd_2025.pdf', 'Алгоритмы помощи больным СД · 12-й выпуск, 2025, раздел 8.1'];
+
+const KCL_BUFFER_SOURCE = ['https://www.renewal.ru/upload/iblock/850/6nv1dqiw2lsu0ucw476ib00ynidfaxqv/Kaliya-khlorid-bufus-40-mg_ml-10-ml-_10-_-instruktsiya-po-primeneniyu.pdf','Калия хлорид буфус · российская инструкция, 40 мг/мл'];
+const K_CKD_SOURCE = ['https://cr.minzdrav.gov.ru/view-cr/469_3','КР Минздрава России · Хроническая болезнь почек, 2024, № 469_3'];
+const K_AKI_SOURCE = ['https://rusnephrology.org/wp-content/uploads/2020/12/AKI_final.pdf#page=66','Ассоциация нефрологов · Острое повреждение почек, 2020, гиперкалиемия'];
+const K_UKKA_SOURCE = ['https://www.ukkidney.org/sites/renal.org/files/FINAL%20VERSION%20-%20UKKA%20CLINICAL%20PRACTICE%20GUIDELINE%20-%20MANAGEMENT%20OF%20HYPERKALAEMIA%20IN%20ADULTS%20-%20191223_0.pdf','UK Kidney Association · гиперкалиемия у взрослых, 2023'];
+
+function prescribedVolume(amount, concentration) {
+  return amount > 0 && concentration > 0 ? amount / concentration : null;
+}
+
+function potassiumBlock() {
+  const k = n('k'), hi = n('k_hi'), lo = n('k_lo');
+  if (!(k > 0) || on('k_ecg')) return 'Проверьте актуальный K⁺ и ЭКГ до пересчёта KCl.';
+  if (hi !== null && (!(hi > 0) || lo >= hi)) return 'Проверьте границы референса K⁺.';
+  if (k > Math.min(5,hi ?? 5)) return 'Пересчёт KCl остановлен. Калий выше референса лаборатории или границы из инструкции Буфус. Исключите гиперкалиемию и повторно проверьте назначение.';
+  if (get('k_prepareForm') === 'bufus' && n('k_finalVol') > 0 && n('k_dose') * 74.55 > n('k_finalVol') * 5)
+    return 'Пересчёт остановлен. Концентрация превышает 5 мг/мл. Сверьте разведение, растворитель и объём с инструкцией Буфус.';
+  return '';
+}
+function potassiumPreparation() {
+  if (potassiumBlock()) return null;
+  const dose = n('k_dose'), form = get('k_prepareForm');
+  const strength = form === 'bufus' ? 40 / 74.55 : form === 'label' ? n('k_perMl') : null;
+  const volume = prescribedVolume(dose,strength);
+  const finalVolume = n('k_finalVol'), hours = n('k_hours');
+  if (!on('k_verified') || volume === null || (isN(finalVolume) && finalVolume <= volume) || (isN(hours) && hours <= 0)) return null;
+  return {dose,form,strength,volume,finalVolume,hours};
+}
+
 reg({
-  id: 'k', g: 'Электролиты и КОС', t: 'Калий', s: 'гипо- и гиперкалиемия',
-  sum() { const k = n('k'); return isN(k) ? `K⁺ ${fmt(k, 1)}` : ''; },
+  id:'k', g:'Электролиты и КОС', t:'Калий', s:'лабораторный референс и пересчёт назначения',
+  sum() { const k = n('k'); return k > 0 ? `K⁺ ${fmt(k, 2)}` : ''; },
   view() {
-    return sec('Данные', grid(num('k'), num('mg'), num('ph'))) +
-      sec('Раствор', seg('k_sol', [['7.5', 'KCl 7,5% (1 мл ≈ 1 ммоль)'], ['4', 'KCl 4% (1 мл ≈ 0,54 ммоль)']], { def: '7.5', w: 1 }) +
-        seg('k_line', [['p', 'Периферическая вена'], ['c', 'ЦВК']], { l: 'Доступ', def: 'c', w: 1 }) + grid(num('k_dose', { l: 'Ввести', u: 'ммоль', h: 'по умолчанию — нижняя граница дефицита, не более 40' }), num('k_vol', { l: 'Объём носителя', u: 'мл', ph: '200' }))) +
-      sec('Гиперкалиемия', `<div class="togs">${tog('k_ecg', 'Изменения ЭКГ', 'высокие T, расширение QRS, брадикардия, исчезновение P')}</div>`) + `<div id="out"></div>`;
+    const form = get('k_prepareForm');
+    return sec('Измерение и референс',grid(num('k'),num('mg'),num('ph'),
+      num('k_lo',{l:'Нижняя граница лаборатории',u:'ммоль/л'}),num('k_hi',{l:'Верхняя граница лаборатории',u:'ммоль/л'}))) +
+      sec('Контекст гиперкалиемии',tog('k_ecg','Подтверждены характерные изменения ЭКГ') +
+        tog('k_ckd','Подтверждена ХБП') + tog('k_aki','Подтверждено ОПП')) +
+      extraPanel('potassiumDose','Пересчёт уже назначенного KCl','Форма, доза, объём и длительность',sel('k_prepareForm',[['','Выберите форму'],['bufus','Калия хлорид буфус 40 мг/мл'],['label','Другая форма · по маркировке']],
+        {l:'Концентрат KCl',w:1}) +
+        grid(num('k_dose',{l:'Назначено K⁺',u:'ммоль'}),...(form === 'label' ? [num('k_perMl',{l:'K⁺ по маркировке',u:'ммоль/мл'})] : []),
+          num('k_finalVol',{l:'Конечный объём после разведения',u:'мл'}),num('k_hours',{l:'Назначенная длительность',u:'ч'})) +
+        tog('k_verified','Доза и форма сверены с назначением и маркировкой'),['k_prepareForm','k_dose','k_finalVol','k_hours','k_verified']) + '<div id="out"></div>';
   },
   out() {
-    const k = n('k'); if (!isN(k)) return need(['k']);
-    const mg = n('mg'); let h = '';
-    if (k < 3.5) {
-      const grade = k < 2.5 ? ['тяжёлая', 'bad'] : k < 3 ? ['умеренная', 'warn'] : ['лёгкая', 'warn'];
-      const def = C.kDeficit(k);
-      const per = get('k_sol') === '4' ? 0.54 : 1.0;
-      const dose = n('k_dose') ?? Math.min(Math.round(def ? def[0] : 20), 40);
-      const ml = dose / per, vol = n('k_vol') ?? 200;
-      const conc = dose / ((vol + ml) / 1000);
-      const rate = get('k_line') === 'p' ? 10 : 20;
-      h += `<div class="bigs">${big('Гипокалиемия', grade[0], '', `K⁺ ${fmt(k, 1)} ммоль/л`, grade[1])}${big('Дефицит (ориентир)', def ? fmt(def[0]) + '–' + fmt(def[1]) : '—', 'ммоль', 'K⁺ 4→3: 100–200 ммоль; ниже 3 — ещё 200–400 на каждый 1 ммоль/л')}</div>`;
-      h += sec('Расчёт введения', `<div class="rs">${res('Доза', fmt(dose), 'ммоль', `= ${fmt(ml, 1)} мл KCl ${get('k_sol') === '4' ? '4%' : '7,5%'}`)}${res('Концентрация', fmt(conc), 'ммоль/л', `в ${fmt(vol + ml)} мл`, get('k_line') === 'p' && conc > 40 ? 'bad' : conc > 80 ? 'warn' : 'ok')}${res('Скорость не более', rate, 'ммоль/ч', `не быстрее ${fmt(dose / rate, 1)} ч ≈ ${fmt((vol + ml) / (dose / rate))} мл/ч`)}</div>` +
-        (get('k_line') === 'p' && conc > 40 ? call('В периферическую вену — не больше 40 ммоль/л: увеличьте объём носителя или используйте ЦВК.', 'bad') : '') +
-        steps(['Скорость: периферически ≤ 10 ммоль/ч, через ЦВК ≤ 20 ммоль/ч (до 40 ммоль/ч — только при угрожающей жизни гипокалиемии под мониторингом ЭКГ).', 'Растворять в 0,9% NaCl — глюкоза стимулирует инсулин и временно снижает K⁺.', 'Контроль K⁺ после каждых 40–60 ммоль; дефицит восполнять за несколько суток, суммарно обычно не более 2–3 ммоль/кг/сут.', isN(mg) && mg < 0.7 ? `<b>Mg²⁺ ${fmt(mg, 2)} — сначала скорректировать магний</b>: без этого калий не удерживается.` : 'Проверить Mg²⁺: при гипомагниемии гипокалиемия рефрактерна.', 'Энтеральный путь предпочтителен при K⁺ > 3,0 и работающем ЖКТ.']));
-    } else if (k >= 5.5) {
-      const ecg = on('k_ecg'); const sev = k >= 6.5 ? ['тяжёлая', 'bad'] : k >= 6 ? ['умеренная', 'bad'] : ['лёгкая', 'warn'];
-      h += `<div class="bigs">${big('Гиперкалиемия', sev[0], '', `K⁺ ${fmt(k, 1)} ммоль/л${ecg ? ' · есть изменения ЭКГ' : ''}`, sev[1])}</div>`;
-      h += call('Исключите псевдогиперкалиемию (гемолиз пробы, тромбоцитоз, лейкоцитоз) — но при изменениях ЭКГ лечение не откладывать.', 'info');
-      const w = P().weight, glu = n('glu');
-      h += sec('Что делать', steps([
-        (ecg || k >= 6.5) ? `${kr('aki')}<b>Угрожающая жизни (K⁺ > 6,5 и/или ЭКГ):</b> стабилизация мембран — кальция глюконат 10% 30 мл в/в болюсно или кальция хлорид 10% 10 мл, при необходимости повторно (осторожно при дигоксине).` : `${kr('aki')}K⁺ < 6,5 без изменений ЭКГ — медикаментозная коррекция.`,
-        `${kr('aki')}<b>Сдвиг в клетку:</b> инсулин короткого действия 10 ЕД в/в${isN(w) ? ` (или 0,1 ЕД/кг = ${fmt(Math.min(0.1 * w, 10), 1)} ЕД)` : ' или 0,1 ЕД/кг (до 10 ЕД)'} с 25–50 г глюкозы (40% 60–125 мл)${isN(glu) && glu > 14 ? `; <b>глюкоза ${fmt(glu, 1)} > 14 ммоль/л — инсулин можно без глюкозы</b>` : '; при гликемии > 14 ммоль/л — без глюкозы'}. Контроль глюкозы ежечасно.`,
-        `${kr('aki')}Сальбутамол 5–20 мг через небулайзер.`,
-        isN(n('ph')) && n('ph') < 7.2 ? `${nokr()}Натрия гидрокарбонат — при выраженном метаболическом ацидозе (см. «КОС и сода»).` : '',
-        `${kr('aki')}<b>Выведение:</b> фуросемид 40–60 мг в/в (при гипо- и эуволемии — вместе с 0,9% NaCl); полистиролсульфонат натрия или кальция 15 г внутрь или ректально 1–4 раза в сутки; при гиперкалиемии без угрозы жизни — «Калимейт» 10 г 3 раза в сутки.`,
-        `${kr('aki')}ЗПТ: абсолютное показание — K⁺ > 6 ммоль/л с изменениями ЭКГ; относительное — K⁺ > 6 ммоль/л.`,
-        'Отменить источники калия и препараты, повышающие K⁺ (иАПФ, БРА, спиронолактон, НПВС, гепарин, триметоприм). Контроль K⁺ через 1, 2, 4, 6 и 24 ч.']));
-    } else h += `<div class="bigs">${big('Калий', 'норма', '', `K⁺ ${fmt(k, 1)} ммоль/л (3,5–5,4)`, 'ok')}</div>`;
-    return h + basis([[true, 'Лечение гиперкалиемии: кальций, инсулин с глюкозой, сальбутамол, фуросемид, калий-связывающие препараты, показания к ЗПТ', 'aki'], [false, 'Дефицит калия, скорость и концентрация KCl при гипокалиемии', 'Kardalas и др., Endocr Connect 2018; общепринятая практика. КР РФ по гипокалиемии в ОРИТ не найдено']]);
+    const k = n('k');
+    let h = labElectrolyteResult('k','Измеренный калий',n('k_lo'),n('k_hi'));
+    if (k >= 6.5 || on('k_ecg')) h += call('Выраженная гиперкалиемия или характерные изменения ЭКГ требуют немедленной клинической оценки и мониторинга. Проверьте ЭКГ, функцию почек и возможный гемолиз пробы. При ЭКГ-изменениях оценка и лечение идут параллельно с подтверждением.', 'bad') +
+      src(bloodSource(K_UKKA_SOURCE));
+    if (on('k_ckd')) {
+      const threshold = k > 6 || (k > 5.5 && on('k_ecg'));
+      h += call(threshold ? 'Для подтверждённой ХБП введённые данные пересекают порог неотложной терапии из КР РФ.' :
+        'Для подтверждённой ХБП оцените калий, ЭКГ и нарушения ритма по профильным КР.', threshold ? 'bad' : 'info') +
+        src(bloodSource(K_CKD_SOURCE));
+    }
+    if (on('k_aki')) h += call('При ОПП тактика лечения гиперкалиемии зависит от калия, ЭКГ и ответа на первичные меры. Схемы и показания к ЗПТ приведены в профильном документе.') + src(bloodSource(K_AKI_SOURCE));
+    const r = potassiumPreparation();
+    if (potassiumBlock() && (isN(n('k_dose')) || on('k_verified'))) h += call(potassiumBlock(),'bad');
+    else if (r) {
+      h += res('Объём концентрата',fmt(r.volume, 3),'мл','Для приготовления раствора') +
+        (r.finalVolume > 0 ? res('Концентрация в готовом растворе',fmt(r.dose * 1000 / r.finalVolume, 3),'ммоль/л') : '') +
+        (r.hours > 0 && r.finalVolume > 0 ? res('Темп калия',fmt(r.dose / r.hours, 3),'ммоль/ч') +
+          res('Скорость раствора',fmt(r.finalVolume / r.hours, 3),'мл/ч') : '') +
+        calcDetails('Пересчёт назначения KCl',[
+          r.form === 'bufus' ? '40 мг KCl/мл ÷ 74,55 мг/ммоль ≈ 0,537 ммоль K⁺/мл.' : 'Концентрация K⁺ взята из поля маркировки.',
+          `${fmt(r.dose, 3)} ммоль / ${fmt(r.strength, 5)} ммоль/мл ≈ ${fmt(r.volume, 3)} мл.`,
+          r.finalVolume > 0 ? `${fmt(r.dose, 3)} ммоль × 1000 / ${fmt(r.finalVolume, 3)} мл ≈ ${fmt(r.dose * 1000 / r.finalVolume, 3)} ммоль/л.` : '',
+          r.hours > 0 && r.finalVolume > 0 ? `${fmt(r.dose, 3)} ммоль / ${fmt(r.hours, 3)} ч ≈ ${fmt(r.dose / r.hours, 3)} ммоль/ч; ${fmt(r.finalVolume, 3)} мл / ${fmt(r.hours, 3)} ч ≈ ${fmt(r.finalVolume / r.hours, 3)} мл/ч.` : ''
+        ], r.form === 'bufus' ? KCL_BUFFER_SOURCE : null);
+    } else if (isN(n('k_dose')) || on('k_verified')) h += call('Укажите положительную дозу и концентрацию, подтвердите сверку. Конечный объём, если указан, должен быть больше объёма концентрата.');
+    return h + det('О препарате и мониторинге',call('Концентрат KCl вводят после разведения. Допустимые концентрация, скорость, доступ и мониторинг зависят от инструкции выбранного препарата и клинического контекста.') +
+      src(bloodSource(KCL_BUFFER_SOURCE)));
   }
 });
 
-const NA_SOL = [['0', '0', 'Глюкоза 5% / вода'], ['77', '0', 'NaCl 0,45%'], ['130', '4', 'Рингер-лактат'], ['140', '4', 'Стерофундин изотонический'], ['140', '5', 'Плазма-Лит 148'], ['154', '0', 'NaCl 0,9%'], ['513', '0', 'NaCl 3%'], ['1711', '0', 'NaCl 10%']];
+const NA_SOL = [['0', '0', 'Глюкоза 5% / вода'], ['77', '0', 'NaCl 0,45%'], ['130', '4', 'Рингер-лактат'], ['145', '4', 'Стерофундин изотонический'], ['140', '5', 'Плазма-Лит 148'], ['154', '0', 'NaCl 0,9%'], ['513', '0', 'NaCl 3%'], ['1711', '0', 'NaCl 10%']];
 reg({
   id: 'na', g: 'Электролиты и КОС', t: 'Натрий', s: 'гипо- и гипернатриемия, осмоляльность',
   sum() { const v = n('na'); return isN(v) ? `Na⁺ ${fmt(v)}` : ''; },
@@ -59,11 +95,12 @@ reg({
     const tw = tbw(); const glu = n('glu');
     const nac = C.naCorrGlu(na, glu);
     let h = '';
-    const os = C.osm(na, glu, n('urea'));
-    let r = res('Осмоляльность расчётная', fmt(os), 'мОсм/кг', '2·Na + глюкоза + мочевина; норма 275–295');
+    const urea = n('urea');
+    const os = isN(glu) && isN(urea) ? C.osm(na, glu, urea) : null;
+    let r = res('Осмоляльность расчётная', fmt(os), 'мОсм/кг', isN(os) ? '2·Na + глюкоза + мочевина; норма 275–295' : 'Нужны глюкоза и мочевина в ммоль/л');
     if (isN(glu) && glu > 10) r += res('Na с поправкой на гипергликемию', fmt(nac, 1), 'ммоль/л', `${alg()}+1,6 на каждые 5,5 ммоль/л глюкозы выше 5,5 <span class="alt">по коэффициенту 2,4 (Hillier 1999, нет в КР РФ): ${fmt(C.naCorrGlu(na, glu, 2.4), 1)}</span>`);
     if (isN(tw)) r += res('Общая вода организма', fmt(tw, 1), 'л');
-    const si = parse(get('na_sol') ?? 6); const so = NA_SOL[isN(si) ? si : 6];
+    const si = parse(get('na_sol') ?? 6); const so = NA_SOL[si] || NA_SOL[6];
     const dper = C.adrogue(na, tw, +so[0], +so[1]);
     if (na < 135) {
       const sev = na < 125 ? 'bad' : 'warn'; const sym = get('na_sym') || '0';
@@ -81,94 +118,219 @@ reg({
     } else h += `<div class="bigs">${big('Натрий', 'норма', '', `Na⁺ ${fmt(na)} ммоль/л (135–145)`, 'ok')}</div>`;
     if (isN(dper)) r += res(`1 л «${so[2]}» изменит Na⁺ на`, sgn(dper, 1), 'ммоль/л', '(Na раствора + K раствора − Na плазмы) / (ОВО + 1)');
     h += `<div class="rs">${r}</div>`;
+    h += calcDetails('Осмоляльность', [
+      'Осмоляльность ≈ 2 × Na + глюкоза + мочевина. Все исходные концентрации в ммоль/л.',
+      isN(os) ? `2 × ${fmt(na, 2)} + ${fmt(glu, 2)} + ${fmt(urea, 2)} ≈ ${fmt(os, 2)} мОсм/кг` : 'Для подстановки нужны глюкоза и мочевина.'
+    ]);
+    if (isN(glu) && glu > 10) h += calcDetails('Натрий при гипергликемии', [
+      `Na с поправкой = ${fmt(na, 2)} + 1,6 × (${fmt(glu, 2)} − 5,5) / 5,5 ≈ ${fmt(nac, 2)} ммоль/л`,
+      `При коэффициенте Hillier 2,4 получается ${fmt(C.naCorrGlu(na, glu, 2.4), 2)} ммоль/л.`
+    ], DM_SODIUM_SOURCE);
+    h += calcDetails('Общая вода и изменение натрия', [
+      isN(tw) ? `ОВО ≈ масса × коэффициент = ${fmt(P().weight, 2)} × ${fmt(C.tbwFrac(P().sex, P().age), 2)} ≈ ${fmt(tw, 2)} л` : 'Для расчёта общей воды укажите массу.',
+      isN(dper) ? `Для 1 л ${so[2]}: ΔNa = (${so[0]} + ${so[1]} − ${fmt(na, 2)}) / (${fmt(tw, 2)} + 1) ≈ ${sgn(dper, 2)} ммоль/л` : '',
+      na > 145 && isN(tw) ? `Дефицит свободной воды ≈ ${fmt(tw, 2)} × (${fmt(na, 2)} / 140 − 1) ≈ ${fmt(C.freeWaterDef(na, tw), 2)} л` : '',
+      na > 145 && dper < 0 ? `Оценка объёма по выбранному снижению: ${fmt(n('na_tgt') ?? 10, 2)} / ${fmt(-dper, 2)} ≈ ${fmt((n('na_tgt') ?? 10) / -dper, 2)} л. Расчёт без текущих потерь.` : ''
+    ], SODIUM_SOURCE);
     h += det('Приготовить гипертонический раствор', `<p class="mini">NaCl 3% (513 ммоль/л) из 10% и 0,9%: на каждые 100 мл — 23 мл NaCl 10% + 77 мл NaCl 0,9%. 150 мл: 35 + 115 мл; 250 мл: 58 + 192 мл. Осмолярность 3% NaCl ≈ 1027 мОсм/л — допустим в периферическую вену при болюсном введении.</p>`);
     return h + basis([[false, 'Пределы скорости коррекции, болюсы 3% NaCl, дефицит свободной воды, формула Адрогэ–Мадиаса', 'Spasovski и др., Eur J Endocrinol 2014; Verbalis и др., Am J Med 2013; Adrogué, Madias, NEJM 2000. Отдельных КР РФ по дизнатриемиям у взрослых в ОРИТ не найдено'], ['a', 'Поправка Na на гипергликемию: +1,6 на каждые 5,5 ммоль/л глюкозы выше 5,5 (формула Katz)', 'dm'], [false, 'Справочно — коэффициент 2,4', 'Hillier и др., Am J Med 1999']]);
   }
 });
 
+const CHLORIDE_URINE_SOURCE = ['https://pmc.ncbi.nlm.nih.gov/articles/PMC10947768/', 'Do и соавт. · метаболический алкалоз, AJKD Core Curriculum 2022, рис. 6'];
+const NACLO9_SOURCE = ['https://files.dev.lsgeotar.ru/public/kYErVP2rp0-eNyCgWsUrQg.pdf', 'Натрия хлорид 0,9% · российская инструкция, состав'];
+function electrolyteReference(value, lower, upper) {
+  if (!(value > 0) || !(lower > 0) || !(upper > lower)) return null;
+  return value < lower ? 'Ниже референса' : value > upper ? 'Выше референса' : 'В пределах референса';
+}
+function labElectrolyteResult(key, label, lo, hi) {
+  const value = n(key), status = electrolyteReference(value, lo, hi);
+  return (value > 0 ? res(label, fmt(value, 3), 'ммоль/л', observationSource(key)) : '') +
+    (status ? res('Сравнение с диапазоном лаборатории', status, '', `${fmt(lo, 3)}–${fmt(hi, 3)} ммоль/л`) :
+      call('Для сравнения укажите результат и обе границы референса лаборатории.'));
+}
+
 reg({
-  id: 'cl', g: 'Электролиты и КОС', t: 'Хлор', s: 'гипер- и гипохлоремия',
-  sum() { const v = n('cl'); return isN(v) ? `Cl⁻ ${fmt(v)}` : ''; },
-  view() { return sec('Данные', grid(num('cl'), num('na'), num('hco3'), num('ph'), num('cl_ur', { l: 'Cl⁻ в моче', u: 'ммоль/л', h: 'при алкалозе' }))) + `<div id="out"></div>`; },
+  id:'cl', g:'Электролиты и КОС', t:'Хлор', s:'лабораторный референс, хлор мочи и хлоридная нагрузка',
+  sum() { const v = n('cl'); return v > 0 ? `Cl⁻ ${fmt(v, 2)}` : ''; },
+  view() {
+    return sec('Измерение и референс', grid(num('cl'), num('na'), num('hco3'), num('ph'),
+      num('cl_lo',{l:'Нижняя граница лаборатории',u:'ммоль/л'}), num('cl_hi',{l:'Верхняя граница лаборатории',u:'ммоль/л'}))) +
+      sec('Хлорид мочи', tog('cl_alk','Метаболический алкалоз подтверждён') +
+        grid(num('cl_ur',{l:'Cl⁻ в разовой пробе мочи',u:'ммоль/л'}))) +
+      extraPanel('chlorideVolume','Хлорид в указанном объёме раствора','Объём и концентрация по маркировке', grid(num('cl_vol',{l:'Объём раствора',u:'мл'}),
+        num('cl_conc',{l:'Хлорид по маркировке',u:'ммоль/л'})),['cl_vol','cl_conc']) + '<div id="out"></div>';
+  },
   out() {
-    const cl = n('cl'), na = n('na'), w = P().weight; if (!isN(cl)) return need(['cl']);
-    let h = ''; const dif = isN(na) ? na - cl : null;
-    let r = isN(dif) ? res('Na⁺ − Cl⁻', fmt(dif), 'ммоль/л', dif < 32 ? '< 32 — гиперхлоремический ацидоз' : dif > 40 ? '> 40 — гипохлоремический алкалоз' : 'норма 32–40 (≈ 36)', dif < 32 || dif > 40 ? 'warn' : 'ok') : '';
-    if (cl > 107) {
-      h += `<div class="bigs">${big('Гиперхлоремия', `Cl⁻ ${fmt(cl)}`, 'ммоль/л', 'норма 98–107', 'warn')}</div>`;
-      h += steps(['Главная причина в ОРИТ — 0,9% NaCl (Cl 154 ммоль/л). Перейти на сбалансированные кристаллоиды (Рингер-лактат, Стерофундин, Плазма-Лит).', 'Разводить препараты в 5% глюкозе или сбалансированных растворах, где это допустимо.', 'Гиперхлоремический ацидоз с нормальной анионной разницей: при pH < 7,2 и ОПП — гидрокарбонат натрия (см. «КОС и сода»).', 'Исключить потери бикарбоната (диарея, свищи, почечный канальцевый ацидоз).']);
-    } else if (cl < 98) {
-      const def = isN(w) ? 0.2 * w * (100 - cl) : null;
-      h += `<div class="bigs">${big('Гипохлоремия', `Cl⁻ ${fmt(cl)}`, 'ммоль/л', 'норма 98–107', 'warn')}${big('Дефицит Cl⁻', fmt(def), 'ммоль', '0,2 × масса × (100 − Cl⁻)')}</div>`;
-      if (isN(def)) r += res('Это объём 0,9% NaCl', fmt(def / 154 * 1000), 'мл', 'если вводить хлор с натрием') + res('Или KCl 7,5%', fmt(def), 'мл', 'если есть и гипокалиемия — часть дефицита калием');
-      const cu = n('cl_ur');
-      h += steps(['Обычно сопровождает метаболический алкалоз: потери по зонду, рвота, диуретики.', isN(cu) ? (cu < 20 ? 'Cl⁻ мочи < 20 — хлор-чувствительный алкалоз: восполнить NaCl 0,9% и KCl.' : 'Cl⁻ мочи > 20 — хлор-резистентный: диуретики, гиперальдостеронизм, тяжёлая гипокалиемия.') : 'Cl⁻ мочи < 20 ммоль/л — хлор-чувствительный (лечится NaCl и KCl).', 'При перегрузке объёмом и алкалозе — ацетазоламид 250–500 мг 1–2 раза в сутки.', 'Компенсировать потери по зонду изотоническим раствором; ингибитор протонной помпы уменьшает потери Cl⁻.']);
-    } else h += `<div class="bigs">${big('Хлор', 'норма', '', `Cl⁻ ${fmt(cl)} ммоль/л`, 'ok')}</div>`;
-    return h + `<div class="rs">${r}</div>` + basis([[true, 'Сбалансированные растворы вместо 0,9% NaCl, чтобы избежать гиперхлоремического ацидоза', 'sepsis'], [false, 'Разница Na − Cl, дефицит хлора, хлор мочи, ацетазоламид', 'общепринятые подходы к КОС; в КР РФ не найдено']]);
+    const cl = n('cl'), na = n('na'), urine = n('cl_ur'), vol = n('cl_vol'), conc = n('cl_conc');
+    let h = labElectrolyteResult('cl','Измеренный хлорид',n('cl_lo'),n('cl_hi'));
+    if (na > 0 && cl > 0) h += res('Na⁺ − Cl⁻',fmt(na - cl, 2),'ммоль/л','Для сопоставимых проб') +
+      calcDetails('Разница Na⁺ − Cl⁻', [
+        `${fmt(na, 2)} − ${fmt(cl, 2)} = ${fmt(na - cl, 2)} ммоль/л.`,
+        `Na⁺: ${observationSource('na')}. Cl⁻: ${observationSource('cl')}.`,
+        'Интерпретируйте вместе с pH, HCO₃⁻ и остальными данными КОС.'
+      ]);
+    if (on('cl_alk') && isN(urine) && urine >= 0) {
+      const status = urine < 20 ? 'Ветвь хлорид-чувствительного алкалоза' : urine > 20 ?
+        'Ветвь хлорид-резистентного алкалоза' : 'Граница ветвей алгоритма';
+      h += res('Cl⁻ мочи при метаболическом алкалозе',fmt(urine, 2),'ммоль/л',status) +
+        calcDetails('Хлорид мочи', [
+          'В источнике ветви заданы как < 20 и > 20 ммоль/л. Значение ровно 20 показано отдельно.',
+          'Учитывайте недавний приём диуретиков, артериальное давление и оценку объёмного статуса.'
+        ], CHLORIDE_URINE_SOURCE);
+    } else if (on('cl_alk') || isN(urine)) h += call('Для интерпретации укажите неотрицательный Cl⁻ мочи и подтвердите метаболический алкалоз.');
+    if (vol > 0 && isN(conc) && conc >= 0) {
+      const amount = vol * conc / 1000;
+      h += res('Хлорид в указанном объёме',fmt(amount, 3),'ммоль') +
+        calcDetails('Количество хлорида в растворе', [
+          `${fmt(vol, 3)} мл × ${fmt(conc, 3)} ммоль/л / 1000 = ${fmt(amount, 3)} ммоль.`
+        ]);
+    } else if (isN(vol) || isN(conc)) h += call('Укажите положительный объём и неотрицательную концентрацию хлорида.');
+    return h + det('Пример концентрации', '<p>0,9% NaCl (9 г NaCl/л) содержит около 154 ммоль хлорида на литр. Для расчёта используйте маркировку своего раствора.</p>' + src(bloodSource(NACLO9_SOURCE))) +
+      '<p class="mini"><a href="#abg">КОС и анионная разница</a></p>';
   }
 });
 
+const CA_HYPOPARA_SOURCE = ['https://aintermed.com/klinrek/endokrinologiya/kr627','КР РФ · Гипопаратиреоз у взрослых, 2025'];
+const CA_SHOCK_SOURCE = ['https://intensive-care.ru/index.php/acc/article/view/636','ФАР · Гиповолемический шок у взрослых, 2024'];
+const CA_CHLORIDE_SOURCE = ['https://files.dev.lsgeotar.ru/public/i_vNRRTzhG0Ednnq4f0mhw.pdf','Кальция хлорид · российская инструкция, гексагидрат 100 мг/мл'];
+const CA_GLUCONATE_SOURCE = ['https://files.dev.lsgeotar.ru/public/LumRwMn0R9JwfGpYVRJ2hg.pdf','Кальция глюконат · российская инструкция, 100 мг соли/мл'];
+const CA_CORRECTED_SOURCE = ['https://jamanetwork.com/journals/jamanetworkopen/fullarticle/2829419','Desgagnés и соавт. · ограничения коррекции по альбумину, 2025'];
+
 reg({
-  id: 'ca', g: 'Электролиты и КОС', t: 'Кальций', s: 'ионизированный, коррекция по альбумину',
-  sum() { const v = n('cai'); return isN(v) ? `Ca²⁺ ${fmt(v, 2)}` : ''; },
-  view() { return sec('Данные', grid(num('cai'), num('ca'), num('alb'), num('mg'))) + `<div class="togs">${tog('ca_sym', 'Симптомы', 'парестезии, тетания, судороги, удлинение QT, гипотензия')}${tog('ca_mt', 'Массивная трансфузия / кровотечение')}</div><div id="out"></div>`; },
+  id:'ca', g:'Электролиты и КОС', t:'Кальций', s:'ионизированный кальций и пересчёт назначения',
+  sum() { const v = n('cai'); return v > 0 ? `Ca²⁺ ${fmt(v, 2)}` : ''; },
+  view() {
+    return sec('Измерение и референс',grid(num('cai'),num('ca'),num('alb'),num('mg'),
+      num('ca_lo',{l:'Нижняя граница для ионизированного Ca',u:'ммоль/л'}),
+      num('ca_hi',{l:'Верхняя граница для ионизированного Ca',u:'ммоль/л'}))) +
+      sec('Клинический контекст',tog('ca_shock','Подтверждён геморрагический шок') +
+        tog('ca_mt','Кровотечение или массивная трансфузия') +
+        tog('ca_sym','Есть симптомы, совместимые с гипокальциемией') +
+        tog('ca_hypopara','Подтверждён гипопаратиреоз')) +
+      extraPanel('calciumDose','Пересчёт уже назначенного кальция','Форма препарата и назначенная доза',sel('ca_form',[['','Выберите форму'],['chloride','Кальция хлорид · гексагидрат 100 мг/мл'],
+        ['label','По содержанию элементарного кальция на маркировке']],{l:'Препарат',w:1}) +
+        grid(num('ca_order',{l:'Назначено элементарного Ca²⁺',u:'ммоль'}),
+          ...(get('ca_form') === 'label' ? [num('ca_perMl',{l:'Элементарный Ca²⁺ по маркировке',u:'ммоль/мл'})] : [])) +
+        tog('ca_verified','Доза и форма сверены с назначением и маркировкой'),['ca_form','ca_order','ca_verified']) + '<div id="out"></div>';
+  },
   out() {
-    const ci = n('cai'), ca = n('ca'), alb = n('alb'), w = P().weight;
-    if (!isN(ci) && !isN(ca)) return need(['cai', 'ca']);
-    const cc = C.caCorr(ca, alb); let h = '', r = '';
-    if (isN(cc)) r += res('Ca общий скорректированный', fmt(cc, 2), 'ммоль/л', 'Ca + 0,02 × (40 − альбумин); норма 2,15–2,55. В ОРИТ точнее ионизированный');
-    const low = isN(ci) ? ci < 1.1 : isN(cc) && cc < 2.1; const sevLow = isN(ci) ? ci < 0.9 : isN(cc) && cc < 1.9;
-    const high = isN(ci) ? ci > 1.35 : isN(cc) && cc > 2.6;
-    if (low) {
-      h += `<div class="bigs">${big('Гипокальциемия', sevLow ? 'выраженная' : 'лёгкая', '', isN(ci) ? `Ca²⁺ ${fmt(ci, 2)} ммоль/л (1,1–1,3)` : 'по скорректированному Ca', sevLow ? 'bad' : 'warn')}</div>`;
-      const treat = sevLow || on('ca_sym') || on('ca_mt');
-      if (treat) {
-        const inf = isN(w) ? [0.5 * w / 9.3, 1.5 * w / 9.3] : null;
-        h += sec('Коррекция', steps([on('ca_mt') ? `${kr('hyp')}<b>Массивная трансфузия:</b> поддерживать Ca²⁺ в норме кальция хлоридом; при Ca²⁺ < 1 ммоль/л — кальция хлорид: при поступлении 2–4 г, далее 2 г на каждые 2–4 единицы компонентов крови.` : '', `${nokr()}Кальция глюконат 10% 10–20 мл (1–2 г; 2,2–4,4 ммоль Ca) в/в за 10 мин, или кальция хлорид 10% 10 мл (российские ампулы — гексагидрат 100 мг/мл: ≈ 4,6 ммоль Ca, вдвое больше глюконата), лучше в ЦВК.`, inf ? `${nokr()}Далее инфузия 0,5–1,5 мг элементарного Ca/кг/ч: кальция глюконат 10% <b>${fmt(inf[0], 1)}–${fmt(inf[1], 1)} мл/ч</b> (1 мл = 9,3 мг Ca).` : '', 'Контроль Ca²⁺ каждые 4–6 ч; при гипомагниемии — сначала магний.', 'С бикарбонатом в одной системе не смешивать (осадок).']));
-      } else h += call('Лёгкое бессимптомное снижение без кровотечения обычно не требует в/в коррекции — проверить Mg²⁺, альбумин, КОС.', 'info');
-    } else if (high) {
-      const sev = (isN(cc) && cc > 3.5) || (isN(ci) && ci > 1.8);
-      h += `<div class="bigs">${big('Гиперкальциемия', sev ? 'тяжёлая' : 'умеренная', '', isN(ci) ? `Ca²⁺ ${fmt(ci, 2)} ммоль/л` : `Ca скорр. ${fmt(cc, 2)}`, 'bad')}</div>` +
-        steps(['0,9% NaCl 200–300 мл/ч с целевым диурезом 100–150 мл/ч (осторожно при сердечной и почечной недостаточности).', 'Кальцитонин 4 МЕ/кг п/к или в/м каждые 12 ч (быстрый, но кратковременный эффект).', 'Золедроновая кислота 4 мг в/в за 15 мин (коррекция по КК) или деносумаб — при опухолевой гиперкальциемии.', 'Петлевые диуретики — только после восполнения объёма. Тяжёлая с ОПП — диализ.', 'Искать причину: ПТГ, опухоль, витамин D, иммобилизация.']);
-    } else h += `<div class="bigs">${big('Кальций', 'норма', '', isN(ci) ? `Ca²⁺ ${fmt(ci, 2)} ммоль/л` : '', 'ok')}</div>`;
-    return h + `<div class="rs">${r}</div>` + basis([[true, 'Кальций при массивной трансфузии: CaCl₂ при Ca²⁺ < 1 ммоль/л, 2–4 г, затем 2 г на 2–4 единицы', 'hyp'], [false, 'Коррекция по альбумину, дозы глюконата и инфузии, лечение гиперкальциемии', 'Kelly, Levine, Endocrinol Metab Clin 2013; в КР РФ для ОРИТ не найдено']]);
+    const ci = n('cai'), ca = n('ca'), alb = n('alb'), form = get('ca_form'), dose = n('ca_order');
+    let h = labElectrolyteResult('cai','Измеренный ионизированный кальций',n('ca_lo'),n('ca_hi'));
+    if (ca > 0) h += res('Измеренный общий кальций',fmt(ca, 3),'ммоль/л',observationSource('ca'));
+    if (ca > 0 && alb > 0) {
+      const cc = C.caCorr(ca,alb);
+      h += det('Справочная оценка по альбумину',res('Скорректированный общий кальций',fmt(cc, 3),'ммоль/л') +
+        calcDetails('Кальций с поправкой на альбумин',[
+          `${fmt(ca, 3)} + 0,02 × (40 − ${fmt(alb, 3)}) ≈ ${fmt(cc, 3)} ммоль/л. Альбумин в г/л.`,
+          'При критическом состоянии для клинической оценки используйте измеренный ионизированный кальций.'
+        ],CA_CORRECTED_SOURCE));
+    }
+    if (on('ca_shock')) h += call(ci > 0 && ci < 1 ?
+      'При геморрагическом шоке и ионизированном Ca²⁺ < 1 ммоль/л ФАР рекомендует коррекцию кальция хлоридом.' :
+      'В рекомендациях ФАР по геморрагическому шоку порог для коррекции кальция хлоридом — ионизированный Ca²⁺ < 1 ммоль/л.',ci > 0 && ci < 1 ? 'bad' : 'info') +
+      src(bloodSource(CA_SHOCK_SOURCE));
+    else if (on('ca_mt')) h += call('При продолжающемся кровотечении или массивной трансфузии оцените ионизированный кальций по протоколу.', 'warn') + src(bloodSource(CA_SHOCK_SOURCE));
+    if (on('ca_sym')) h += call('При симптомах проверьте ионизированный кальций, ЭКГ и клиническую причину.', 'warn');
+    if (on('ca_hypopara')) h += call('При острой гипокальциемии в контексте гипопаратиреоза КР содержат отдельную схему внутривенного введения глюконата кальция и мониторинга.') +
+      src(bloodSource(CA_HYPOPARA_SOURCE));
+    const per = form === 'chloride' ? 100 / 219.08 : form === 'label' ? n('ca_perMl') : null;
+    const volume = prescribedVolume(dose,per);
+    if (on('ca_verified') && isN(volume)) h += res('Объём исходного препарата',fmt(volume, 3),'мл') +
+      calcDetails('Пересчёт назначения кальция',[
+        form === 'chloride' ? '100 мг гексагидрата CaCl₂/мл ÷ 219,08 мг/ммоль ≈ 0,456 ммоль Ca²⁺/мл.' : 'Использовано содержание элементарного Ca²⁺, введённое с маркировки.',
+        `${fmt(dose, 3)} ммоль Ca²⁺ / ${fmt(per, 5)} ммоль/мл ≈ ${fmt(volume, 3)} мл.`,
+        'Конечное разведение, венозный доступ и скорость — по инструкции конкретной формы.'
+      ],form === 'chloride' ? CA_CHLORIDE_SOURCE : null);
+    else if (isN(dose) || on('ca_verified')) h += call('Укажите назначенные ммоль элементарного кальция, выберите форму и подтвердите сверку дозы.');
+    return h + det('Инструкции к формам',src(bloodSource(CA_CHLORIDE_SOURCE)) + src(bloodSource(CA_GLUCONATE_SOURCE)));
   }
 });
 
+const MG_HEPTAHYDRATE = ['https://files.dev.lsgeotar.ru/public/CEjKujOG3Ci06ANVQO57qA.pdf','Магния сульфат 250 мг/мл · российский листок-вкладыш, ЛП-№(011370)-(PF-RU)'];
+const MG_PHARMACOPOEIA = ['https://pharmacopoeia.ru/wp-content/uploads/2016/09/FS.2.2.0010.15-Magniya-sulfat.pdf','Государственная фармакопея РФ · магния сульфат, ФС.2.2.0010.15'];
+const MG_TDP_SOURCE = ['https://bazanpa.ru/minzdrav-rossii-klinicheskie-rekomendatsii-ot01012025-h6883245/','КР РФ · Желудочковые нарушения ритма сердца. Внезапная сердечная смерть, 2025'];
+const MG_HEPTAHYDRATE_MASS = 246.48;
+const MG_HEPTAHYDRATE_CONCENTRATION = 250;
+function magnesiumConversion(grams, mmol) {
+  if ((grams === null) === (mmol === null) || (grams !== null && !(grams > 0)) ||
+    (mmol !== null && !(mmol > 0))) return null;
+  const mg = grams !== null ? grams * 1000 : mmol * MG_HEPTAHYDRATE_MASS;
+  return {mg, mmol:mg / MG_HEPTAHYDRATE_MASS, volume:mg / MG_HEPTAHYDRATE_CONCENTRATION};
+}
 reg({
-  id: 'mg', g: 'Электролиты и КОС', t: 'Магний', s: 'дефицит, сульфат магния',
-  sum() { const v = n('mg'); return isN(v) ? `Mg²⁺ ${fmt(v, 2)}` : ''; },
-  view() { return sec('Данные', grid(num('mg'))) + `<div class="togs">${tog('mg_arr', 'Аритмия / torsades de pointes, судороги')}</div><div id="out"></div>`; },
+  id:'mg', g:'Электролиты и КОС', t:'Магний', s:'лабораторный референс и пересчёт назначенной дозы',
+  sum() { const v = n('mg'); return v > 0 ? `Mg²⁺ ${fmt(v, 2)}` : ''; },
+  view() {
+    return sec('Измерение и референс', grid(num('mg'),num('mg_lo',{l:'Нижняя граница лаборатории',u:'ммоль/л'}),
+      num('mg_hi',{l:'Верхняя граница лаборатории',u:'ммоль/л'}))) +
+      extraPanel('magnesiumDose','Пересчёт по маркировке','Назначенная доза в граммах или ммоль', grid(num('mg_g',{l:'Назначено MgSO₄·7H₂O',u:'г'}),
+        num('mg_mmol',{l:'Назначено Mg²⁺',u:'ммоль'})) +
+        '<p class="mini">Заполните одно поле для назначенной дозы. Расчёт объёма для раствора MgSO₄·7H₂O 250 мг/мл.</p>', ['mg_g','mg_mmol']) +
+      sec('Клинический контекст', tog('mg_tdp','Подтверждена желудочковая тахикардия типа «пируэт»')) + '<div id="out"></div>';
+  },
   out() {
-    const mg = n('mg'); if (!isN(mg)) return need(['mg']);
-    const cc = crcl(); let h = '';
-    if (mg < 0.7) {
-      const sev = mg < 0.5 || on('mg_arr');
-      h += `<div class="bigs">${big('Гипомагниемия', sev ? 'выраженная' : 'лёгкая', '', `Mg²⁺ ${fmt(mg, 2)} ммоль/л (0,7–1,0)`, sev ? 'bad' : 'warn')}</div>`;
-      h += steps([on('mg_arr') ? '<b>Torsades / аритмия:</b> магния сульфат 2 г (8 мл 25%) в/в за 2–15 мин.' : '', sev ? 'Магния сульфат 25%: 4–8 г (16–32 мл) за 12–24 ч в/в.' : 'Магния сульфат 25% 1–2 г (4–8 мл) в/в за 1–2 ч или энтерально.', '1 мл 25% MgSO₄ = 250 мг = 1 ммоль Mg.', isN(cc) && cc < 30 ? `<b>КК ${fmt(cc)} мл/мин</b> — дозу уменьшить вдвое, контроль Mg²⁺ каждые 6–12 ч (риск гипермагниемии).` : 'При КК < 30 мл/мин — уменьшить дозу вдвое.', 'Контроль рефлексов, АД, ЧД при больших дозах.']);
-    } else if (mg > 1.1) h += `<div class="bigs">${big('Гипермагниемия', mg > 2 ? 'выраженная' : 'лёгкая', '', `Mg²⁺ ${fmt(mg, 2)} ммоль/л`, mg > 2 ? 'bad' : 'warn')}</div>` + steps(['Прекратить введение магния.', 'При симптомах (гипорефлексия, брадикардия, гипотензия, угнетение дыхания) — кальция глюконат 10% 10–20 мл в/в.', 'Тяжёлая с ОПП — диализ.']);
-    else h += `<div class="bigs">${big('Магний', 'норма', '', `Mg²⁺ ${fmt(mg, 2)} ммоль/л`, 'ok')}</div>`;
-    return h + basis([[false, 'Пороги и дозы магния сульфата', 'общепринятая практика, инструкция к препарату; КР РФ для ОРИТ не найдено']]);
+    const grams = n('mg_g'), mmol = n('mg_mmol'), r = magnesiumConversion(grams, mmol);
+    let h = labElectrolyteResult('mg','Измеренный магний',n('mg_lo'),n('mg_hi'));
+    if (r) h += res('Магний в назначенной дозе',fmt(r.mmol, 3),'ммоль Mg²⁺') +
+      res('Объём раствора 250 мг/мл',fmt(r.volume, 3),'мл','MgSO₄·7H₂O') +
+      calcDetails('Пересчёт сульфата магния', [
+        grams !== null ? `${fmt(grams, 3)} г × 1000 = ${fmt(r.mg, 3)} мг MgSO₄·7H₂O.` :
+          `${fmt(mmol, 3)} ммоль Mg²⁺ × 246,48 мг/ммоль = ${fmt(r.mg, 3)} мг MgSO₄·7H₂O.`,
+        `${fmt(r.mg, 3)} мг / 246,48 мг/ммоль ≈ ${fmt(r.mmol, 3)} ммоль Mg²⁺.`,
+        `${fmt(r.mg, 3)} мг / 250 мг/мл ≈ ${fmt(r.volume, 3)} мл.`
+      ], MG_PHARMACOPOEIA) + src(bloodSource(MG_HEPTAHYDRATE));
+    else if (isN(grams) || isN(mmol)) h += call('Укажите одну положительную дозу. Второе поле оставьте пустым.');
+    if (on('mg_tdp')) h += call('При ЖТ типа «пируэт» российские рекомендации предусматривают сульфат магния, в том числе при нормальной концентрации магния в крови.', 'warn') +
+      src(bloodSource(MG_TDP_SOURCE));
+    else if (on('mg_arr')) h += call('В старой записи отмечена аритмия. Для подсказки по ЖТ типа «пируэт» отдельно подтвердите её тип.');
+    return h;
   }
 });
+
+const BICARB_4_SOURCE = ['https://files.dev.lsgeotar.ru/public/g3EcKE3c8jbSCJJz4Dek5A.pdf','Натрия гидрокарбонат 40 мг/мл · российская инструкция'];
+const BICARB_TRIAL_SOURCE = ['https://pubmed.ncbi.nlm.nih.gov/41159812/','BICARICU-2 · JAMA, 2025'];
+function bicarbonateOut() {
+  const form = get('s_orderForm'), dose = n('s_order');
+  const strength = form === '4' ? 0.476 : form === 'label' ? n('s_perMl') : null;
+  const volume = prescribedVolume(dose,strength);
+  let h = '';
+  if (on('s_verified') && isN(volume)) h += res('Объём исходного раствора',fmt(volume, 3),'мл') +
+    res('Натрий в назначенном количестве NaHCO₃',fmt(dose, 3),'ммоль') +
+    calcDetails('Пересчёт назначения гидрокарбоната',[
+      form === '4' ? 'Гидрокарбонат 4%: 476 ммоль/л = 0,476 ммоль/мл.' : 'Количество HCO₃⁻ на мл взято с маркировки.',
+      `${fmt(dose, 3)} ммоль / ${fmt(strength, 5)} ммоль/мл ≈ ${fmt(volume, 3)} мл.`,
+      `На 1 ммоль NaHCO₃ приходится 1 ммоль Na⁺: натриевая нагрузка от соли ≈ ${fmt(dose, 3)} ммоль.`
+    ],form === '4' ? BICARB_4_SOURCE : null);
+  else if (isN(dose) || on('s_verified')) h += call('Укажите положительную назначенную дозу, форму и подтвердите сверку.');
+  if (on('s_lact')) h += call('Для ДКА и лактатацидоза применяются разные протоколы. При подозрении на ДКА откройте <a href="#dka">«ДКА и ГГС»</a>.') +
+    src(bloodSource(DM_ALG_2026));
+  h += det('Тяжёлая ацидемия и ОПП',call('В BICARICU-2 у взрослых с тяжёлой метаболической ацидемией и ОПП 2–3 стадии летальность на 90-е сутки составила 62,1% с гидрокарбонатом и 61,7% в контроле. ЗПТ потребовалась у 35% и 50% соответственно (вторичный исход).') +
+    src(bloodSource(BICARB_TRIAL_SOURCE)));
+  return sec('Пересчёт гидрокарбоната и клинический контекст',h + '<p class="mini">Для назначения проверьте причину ацидемии и возможность мониторинга КОС, натрия, калия, ионизированного кальция и объёмной нагрузки.</p>');
+}
 
 reg({
   id: 'abg', g: 'Электролиты и КОС', t: 'КОС и сода', s: 'анионная разница, гидрокарбонат',
   sum() { const v = n('ph'); return isN(v) ? `pH ${fmt(v, 2)}` + (isN(n('be')) ? ` · BE ${sgn(n('be'), 1)}` : '') : ''; },
   view() {
-    return sec('Газы крови и электролиты', grid(num('ph'), num('paco2'), num('hco3'), num('be'), num('na'), num('k'), num('cl'), num('alb'), num('lac'))) +
-      sec('Сода', seg('s_sol', [['4', 'NaHCO₃ 4% (0,48 ммоль/мл)'], ['8.4', '8,4% (1 ммоль/мл)']], { def: '4', w: 1 }) + `<div class="togs">${tog('s_aki', 'ОПП (стадия 2–3 KDIGO)')}${tog('s_lact', 'Лактат-ацидоз / кетоацидоз')}</div>`) + `<div id="out"></div>`;
+    return sec('Газы крови и электролиты', grid(num('ph'), num('paco2'), num('hco3'), num('be'), num('na'), num('k'), num('cl'), num('alb'), num('lac')) +
+      tog('s_lact','Рассматривается ДКА или лактатацидоз')) +
+      extraPanel('bicarbonateDose','Пересчёт уже назначенного NaHCO₃','Раствор и назначенная доза',sel('s_orderForm',[['','Выберите форму'],['4','40 мг/мл (4%)'],['label','Другая форма · по маркировке']],
+        {l:'Раствор',w:1}) + grid(num('s_order',{l:'Назначено NaHCO₃',u:'ммоль'}),
+          ...(get('s_orderForm') === 'label' ? [num('s_perMl',{l:'HCO₃⁻ по маркировке',u:'ммоль/мл'})] : [])) +
+        tog('s_verified','Доза и форма сверены с назначением и маркировкой'),['s_orderForm','s_order','s_verified']) + '<div id="out"></div>';
   },
   out() {
-    const ph = n('ph'), pc = n('paco2'), hc = n('hco3'), be = n('be'), w = P().weight;
-    if (!isN(ph)) return need(['ph', 'paco2', 'hco3']);
+    const ph = n('ph'), pc = n('paco2'), hc = n('hco3');
+    if (!isN(ph)) return need(['ph', 'paco2', 'hco3']) + bicarbonateOut();
     let dx = [], h = '';
-    if (ph < 7.35) { if (isN(hc) && hc < 22) dx.push('метаболический ацидоз'); if (isN(pc) && pc > 45) dx.push('респираторный ацидоз'); }
+    if (ph < 7.35) { if (hc > 0 && hc < 22) dx.push('метаболический ацидоз'); if (isN(pc) && pc > 45) dx.push('респираторный ацидоз'); }
     else if (ph > 7.45) { if (isN(hc) && hc > 26) dx.push('метаболический алкалоз'); if (isN(pc) && pc < 35) dx.push('респираторный алкалоз'); }
     else { if (isN(hc) && hc < 22 && isN(pc) && pc < 35) dx.push('компенсированный метаболический ацидоз / респираторный алкалоз'); else if (isN(hc) && hc > 26 && isN(pc) && pc > 45) dx.push('компенсированный метаболический алкалоз / респираторный ацидоз'); }
-    let r = '';
-    if (isN(hc) && hc < 22) { const e = 1.5 * hc + 8; r += res('Ожидаемый PaCO₂ (Уинтерс)', fmt(e - 2) + '–' + fmt(e + 2), 'мм рт. ст.', isN(pc) ? (pc > e + 2 ? 'фактический выше — сопутствующий респираторный ацидоз' : pc < e - 2 ? 'фактический ниже — сопутствующий респираторный алкалоз' : 'компенсация адекватна') : '', isN(pc) && (pc > e + 2 || pc < e - 2) ? 'warn' : ''); }
-    if (isN(hc) && hc > 26) { const e = 0.7 * hc + 21; r += res('Ожидаемый PaCO₂ при алкалозе', fmt(e - 2) + '–' + fmt(e + 2), 'мм рт. ст.'); }
+    let r = '', formulas = '';
+    if (hc > 0 && hc < 22) { const e = 1.5 * hc + 8; formulas += calcDetails('Компенсация по Уинтерсу', [`Ожидаемый PaCO₂ = 1,5 × ${fmt(hc, 2)} + 8 = ${fmt(e, 2)} мм рт. ст.`, `Интервал ±2: ${fmt(e - 2, 2)}–${fmt(e + 2, 2)} мм рт. ст.`, isN(pc) ? `Измеренный PaCO₂: ${fmt(pc, 2)} мм рт. ст.` : 'Для сравнения введите PaCO₂.'], ABG_SOURCE); r += res('Ожидаемый PaCO₂ (Уинтерс)', fmt(e - 2) + '–' + fmt(e + 2), 'мм рт. ст.', isN(pc) ? (pc > e + 2 ? 'фактический выше — сопутствующий респираторный ацидоз' : pc < e - 2 ? 'фактический ниже — сопутствующий респираторный алкалоз' : 'компенсация адекватна') : '', isN(pc) && (pc > e + 2 || pc < e - 2) ? 'warn' : ''); }
+    if (isN(hc) && hc > 26) { const e = 0.7 * hc + 21; formulas += calcDetails('Ожидаемый PaCO₂ при алкалозе', [`Оценка = 0,7 × ${fmt(hc, 2)} + 21 = ${fmt(e, 2)} мм рт. ст.`, `Интервал ±2: ${fmt(e - 2, 2)}–${fmt(e + 2, 2)} мм рт. ст.`]); r += res('Ожидаемый PaCO₂ при алкалозе', fmt(e - 2) + '–' + fmt(e + 2), 'мм рт. ст.'); }
     const ag = C.ag(n('na'), n('cl'), hc), agc = C.agCorr(ag, n('alb'));
     if (isN(ag)) {
       r += res('Анионная разница', fmt(ag), 'ммоль/л', 'Na − (Cl + HCO₃); норма 8–12');
@@ -176,24 +338,15 @@ reg({
       if (agc > 12 && hc < 24) { const dr = (agc - 12) / (24 - hc); r += res('Дельта-отношение', fmt(dr, 2), '', dr < 0.4 ? 'гиперхлоремический ацидоз' : dr < 1 ? 'смешанный: с повышенной и нормальной АР' : dr <= 2 ? 'ацидоз с повышенной АР' : 'АР-ацидоз + метаболический алкалоз'); dx.push('с повышенной анионной разницей'); }
       else if (hc < 22) dx.push('с нормальной анионной разницей (гиперхлоремический)');
     }
-    if (isN(n('na')) && isN(n('cl'))) r += res('Na − Cl', fmt(n('na') - n('cl')), 'ммоль/л', '< 32 — гиперхлоремия');
+    formulas += calcDetails('Анионная разница и дельта-отношение', [
+      isN(ag) ? `АР без K = ${fmt(n('na'), 2)} − (${fmt(n('cl'), 2)} + ${fmt(hc, 2)}) = ${fmt(ag, 2)} ммоль/л` : 'Для анионной разницы нужны Na, Cl и HCO₃⁻ в ммоль/л.',
+      isN(ag) && isN(n('alb')) ? `АР с поправкой = ${fmt(ag, 2)} + 0,25 × (40 − ${fmt(n('alb'), 2)}) = ${fmt(agc, 2)} ммоль/л` : '',
+      isN(ag) && !isN(n('alb')) ? 'Альбумин не введён. В дальнейших вычислениях используется АР без поправки.' : '',
+      agc > 12 && hc < 24 ? `Дельта-отношение = (${fmt(agc, 2)} − 12) / (24 − ${fmt(hc, 2)}) ≈ ${fmt((agc - 12) / (24 - hc), 2)}` : ''
+    ], ABG_SOURCE);
+    if (n('na') > 0 && n('cl') > 0) r += res('Na − Cl', fmt(n('na') - n('cl')), 'ммоль/л', '<a href="#cl">Хлор и время замеров</a>');
     h += `<div class="bigs">${big('Заключение', dx.length ? dx.join(', ') : (ph >= 7.35 && ph <= 7.45 ? 'pH в норме' : 'уточните данные'), '', `pH ${fmt(ph, 2)}${isN(pc) ? ' · PaCO₂ ' + fmt(pc) : ''}${isN(hc) ? ' · HCO₃⁻ ' + fmt(hc, 1) : ''}`, ph < 7.2 || ph > 7.55 ? 'bad' : ph < 7.35 || ph > 7.45 ? 'warn' : 'ok')}</div><div class="rs">${r}</div>`;
-    const mm = C.sodaMmol(w, be);
-    if (isN(mm)) {
-      const per = get('s_sol') === '8.4' ? 1 : 0.476;
-      const indic = ph <= 7.2 && (!isN(pc) || pc <= 45);
-      h += sec('Гидрокарбонат натрия', `<div class="bigs">${big('Полный дефицит', fmt(mm), 'ммоль', `0,3 × ${fmt(w, 1)} кг × |BE ${fmt(be, 1)}| = ${fmt(mm / per)} мл ${get('s_sol') === '8.4' ? '8,4%' : '4%'}`)}${big('Первая порция (½)', fmt(mm / 2), 'ммоль', `${fmt(mm / 2 / per)} мл, за 30–60 мин, затем газы крови`, indic ? 'warn' : '')}</div>` +
-        call(indic ? (on('s_aki') ? 'pH ≤ 7,20, PaCO₂ ≤ 45 и ОПП 2–3 стадии — в BICAR-ICU гидрокарбонат снижал летальность и потребность в ЗПТ: цель pH ≥ 7,30.' : 'pH ≤ 7,20 при PaCO₂ ≤ 45: гидрокарбонат можно рассмотреть, особенно при ОПП (BICAR-ICU). Цель — pH ≥ 7,30, не нормализация BE.') : 'По текущему pH рутинное введение соды не показано.', indic ? 'warn' : 'info') +
-        steps(['Обязательно: вентиляция должна вывести образующийся CO₂ (увеличить МОД), иначе нарастает внутриклеточный ацидоз.', on('s_lact') ? `${alg()}При лактат- и кетоацидозе сода не лечит причину. ДКА — только при pH ≤ 7,0: 4 г (100 мл 4%) за 1 ч, максимум 8 г. Лактатацидоз — только при pH < 6,9: не более 100 мл 4% однократно, медленно.` : 'Лечить причину: перфузия, сепсис, инсулин при ДКА, ЗПТ.', 'Побочные эффекты: гипернатриемия и гиперосмолярность (4% раствор ≈ 950 мОсм/л), гипокалиемия, снижение ионизированного Ca, перегрузка объёмом.', 'Отдельная вена или промывка: несовместим с препаратами кальция и катехоламинами.']));
-    } else if (isN(be) && be >= 0) h += call('BE ≥ 0 — дефицита оснований нет, сода не показана.', 'info');
-    const lac = n('lac'), glu = n('glu');
-    if (isN(ag) && ag > 12 && isN(glu) && glu > 11.1 && (n('ket') >= 3 || +(get('dk_uk') || 0) >= 2 || fl('dm1') || fl('dm2'))) h += call(`${alg()}Ацидоз с повышенной анионной разницей и гипергликемией — исключите кетоацидоз: <a href="#dka">раздел «ДКА и ГГС»</a>.`, 'warn');
-    if (isN(lac) && lac > 2.2 && ph < 7.35 && (fl('metf') || fl('dm2'))) h += sec('Лактатацидоз при СД', `${call(`${alg()}${lac > 5 && ph < 7.35 ? '<b>Диагноз лактатацидоза подтверждён</b> (лактат > 5 и pH < 7,35).' : ph < 7.25 ? 'Лактатацидоз весьма вероятен (лактат 2,2–5 и pH < 7,25).' : 'Лактат повышен — повторить, кровь на лактат хранить на холоде не более 4 ч.'}${fl('metf') ? ' Принимал метформин.' : ''}`, lac > 5 ? 'bad' : 'warn')}` + steps([
-      `${alg()}Уменьшить продукцию лактата: инсулин короткого действия 2–5 ЕД/ч в/в + 5% глюкоза 100–125 мл/ч.`,
-      `${alg()}${fl('metf') ? '<b>Метформин выводится только гемодиализом</b> (безлактатный буфер); при острой передозировке — активированный уголь.' : 'Если принимал метформин — единственный способ выведения гемодиализ с безлактатным буфером.'}`,
-      `${alg()}ИВЛ в режиме гипервентиляции, цель PaCO₂ 25–30 мм рт. ст.`,
-      `${alg()}Гидрокарбонат — только при pH < 6,9: не более 100 мл 4% однократно, медленно, с увеличением вентиляции. При ОПП, pH ≤ 7,0, PaCO₂ ≤ 45 и HCO₃ < 20 — 125–250 мл 4% за 30 мин до pH > 7,3, повторно, но не более 1000 мл/сут.`,
-      'Шок, гипоксия, электролиты — по общим принципам; устранить провоцирующие факторы.']));
-    return h + basis([['a', 'Гидрокарбонат при ДКА и лактатацидозе; лечение лактатацидоза при СД (инсулин с глюкозой, гемодиализ при метформине, гипервентиляция)', 'dm'], [true, 'Лактат > 2 ммоль/л — признак гипоперфузии; лактат и дефицит оснований для оценки тяжести шока', 'sepsis'], [false, 'Компенсация (Уинтерс), анионная разница, дельта-отношение, доза и показания гидрокарбоната натрия', 'Berend и др., NEJM 2014; Jaber и др., Lancet 2018 (BICAR-ICU). В КР РФ «Сепсис» гидрокарбонат не регламентирован']]);
+    h += formulas;
+    return h + bicarbonateOut();
   }
 });

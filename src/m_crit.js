@@ -1,6 +1,7 @@
 /* ЧМТ, послеродовое кровотечение, кардиогенный шок — по КР РФ */
 
 /* ---------- ЧМТ ---------- */
+const TBI_CPP_SOURCE = ['https://cr.minzdrav.gov.ru/view-cr/732_2','КР Минздрава России · Очаговая травма головного мозга, 2025, № 732_2, раздел 3.1.5'];
 reg({
   id: 'tbi', g: 'Гемодинамика', t: 'ЧМТ: ВЧД и ЦПД', s: 'ЦПД, цели АД, осмотерапия',
   sum() { const m = mapNow(), i = n('icp'); return isN(m) && isN(i) ? `ЦПД ${fmt(m - i)} · ВЧД ${fmt(i)}` : ''; },
@@ -10,16 +11,32 @@ reg({
       seg('tb_mann', [['15', 'Маннитол 15%'], ['20', 'Маннитол 20%'], ['10', 'Маннитол 10%']], { l: 'Раствор маннитола', def: '15', w: 1 })) + `<div id="out"></div>`;
   },
   out() {
-    const p = P(); const m = mapNow(), i = n('icp'), g = gcsVal(), sbp = n('sbp'), w = p.weight;
+    const p = P(), pressure = mapSelection();
+    const m = pressure.value, i = n('icp'), g = gcsVal(), sbp = n('sbp'), w = p.weight;
     let h = '';
     const cpp = C.cpp(m, i);
-    h += `<div class="bigs">${isN(cpp) ? big('ЦПД', fmt(cpp), 'мм рт. ст.', `САД ${fmt(m)}${isN(n('map')) ? '' : ' (расч.)'} − ВЧД ${fmt(i)}; цель 60–70${cpp > 70 ? ' — выше 70 не поднимать инфузией и вазопрессорами' : ''}${vasoNow() ? ' · ' + vasoNow() : ''}`, cpp < 60 ? 'bad' : cpp > 70 ? 'warn' : 'ok') : ''}${isN(i) ? big('ВЧД', fmt(i), 'мм рт. ст.', i > 20 ? '> 20 — порог начала лечения ВЧГ (если держится > 10 мин)' : 'ниже порога лечения (20)', i > 20 ? 'bad' : 'ok') : ''}${isN(sbp) ? big('АД сист.', fmt(sbp), 'мм рт. ст.', `цель > 100–110; гипотензия — < 90 или САД < 60${vasoNow() ? ' · ' + vasoNow() : ''}`, sbp < 90 ? 'bad' : sbp <= 100 ? 'warn' : 'ok') : ''}</div>`;
-    if (!isN(i) && !isN(cpp)) h += call('Введите ВЧД, чтобы посчитать ЦПД. САД берётся из монитора или считается из АД сист./диаст.', 'info');
+    h += `<div class="bigs">${isN(cpp) ? big('ЦПД', fmt(cpp), 'мм рт. ст.', `Среднее АД ${fmt(m)}${pressure.calculated ? ' (расч.)' : ''} − ВЧД ${fmt(i)}; цель 60–70${cpp > 70 ? ' — выше 70 не поднимать инфузией и вазопрессорами' : ''}${vasoNow() ? ' · ' + vasoNow() : ''}`, cpp < 60 ? 'bad' : cpp > 70 ? 'warn' : 'ok') : ''}${isN(i) ? big('ВЧД', fmt(i), 'мм рт. ст.', i > 20 ? '> 20 — порог начала лечения ВЧГ (если держится > 10 мин)' : 'ниже порога лечения (20)', i > 20 ? 'bad' : 'ok') : ''}${isN(sbp) ? big('АД сист.', fmt(sbp), 'мм рт. ст.', `цель > 100–110; гипотензия — < 90 или САД < 60${vasoNow() ? ' · ' + vasoNow() : ''}`, sbp < 90 ? 'bad' : sbp <= 100 ? 'warn' : 'ok') : ''}</div>`;
+    if (isN(cpp)) {
+      const keys = pressure.calculated ? ['sbp','dbp','icp'] : ['map','icp'];
+      h += calcDetails('Церебральное перфузионное давление',[
+        ...keys.map(k => `${lab(k)}: ${fmt(n(k), 2)} мм рт. ст. · ${observationSource(k)}.`),
+        pressure.calculated ? `Среднее АД = (${fmt(pressure.sbp, 2)} + 2 × ${fmt(pressure.dbp, 2)}) / 3 ≈ ${fmt(m, 2)} мм рт. ст.` : '',
+        `ЦПД = ${fmt(m, 2)} − ${fmt(i, 2)} ≈ ${fmt(cpp, 2)} мм рт. ст.`,
+        new Set(keys.map(observationSource)).size > 1 ? 'Исходные значения записаны в разное время. Проверьте, что их можно сопоставлять.' : ''
+      ],TBI_CPP_SOURCE);
+    } else h += call('Для ЦПД укажите ВЧД и среднее АД либо оба значения артериального давления.');
     const ind = [];
     if (isN(g) && g <= 9) ind.push(`${kr('tbi')}ШКГ ${g} (≤ 9) — показана интубация${(P().vent || []).length || fl('mv48') ? ' (пациент на ИВЛ)' : ''}.`);
     if (isN(g) && g <= 8) { const ext = [isN(p.age) && p.age > 40, on('tb_post'), isN(sbp) && sbp < 90].filter(Boolean).length; ind.push(on('tb_ct') ? `${kr('tbi')}ШКГ ≤ 8 и патология на КТ — <b>показан мониторинг ВЧД</b>.` : `${kr('tbi')}ШКГ ≤ 8 при нормальной КТ: мониторинг ВЧД показан при 2 из 3 признаков (возраст > 40, децеребрация, АД сист. < 90) — сейчас ${ext} из 3${ext >= 2 ? ' → <b>показан</b>' : ''}.`); }
     if (ind.length) h += sec('Показания', steps(ind));
-    const os = C.osm(n('na'), n('glu'), n('urea')); const mc = +(get('tb_mann') || 15) / 100;
+    const na = n('na'), glucose = n('glu'), urea = n('urea');
+    const os = na > 0 && glucose >= 0 && urea >= 0 && [glucose,urea].every(isN) ? C.osm(na,glucose,urea) : null;
+    if (isN(os)) h += res('Расчётная общая осмолярность',fmt(os, 2),'мОсм/л') +
+      calcDetails('Общая осмолярность',[
+        `2 × Na⁺ + глюкоза + мочевина = 2 × ${fmt(na, 2)} + ${fmt(glucose, 2)} + ${fmt(urea, 2)} ≈ ${fmt(os, 2)} мОсм/л. Все исходные концентрации в ммоль/л.`
+      ],['https://www.gloshospitals.nhs.uk/our-services/services-we-offer/pathology/tests-and-investigations/osmolality/','Gloucestershire Hospitals NHS · формула расчёта осмолярности']);
+    else h += call('Для расчётной общей осмолярности нужны натрий, глюкоза и мочевина.');
+    const mc = +(get('tb_mann') || 15) / 100;
     const mannNo = [on('tb_hyp') ? 'гипотензия / гиповолемия' : '', isN(n('na')) && n('na') > 160 ? `Na ${fmt(n('na'))} > 160` : '', isN(os) && os > 320 ? `осмолярность ${fmt(os)} > 320` : ''].filter(Boolean);
     h += sec('Внутричерепная гипертензия', steps([
       `${kr('tbi')}Порог лечения — ВЧД > 20 мм рт. ст. дольше 10 мин; ЦПД держать 60–70, выше 70 искусственно не поднимать.`,
@@ -38,38 +55,120 @@ reg({
 });
 
 /* ---------- послеродовое кровотечение ---------- */
+function pphLoss() {
+  const total = n('pp_ml'), after = n('pp_hours'), single = n('pp_single'), threeHours = n('pp_threeHours');
+  const unstable = binaryAssessment('pp_unstable');
+  const cesarean = (get('pp_cs') || 'v') === 'cs';
+  const limit = cesarean ? 1000 : 500;
+  const period = after === null || after < 0 ? null : after <= 24 ? 'early' : after <= 42 * 24 ? 'late' : 'outside';
+  const criteria = [
+    {label:'Одномоментная кровопотеря', value:single, limit:1500},
+    {label:'Кровопотеря за 3 часа', value:threeHours, limit:2500}
+  ];
+  return {total, after, unstable, cesarean, limit, period, criteria,
+    byVolume:total !== null && total >= limit, massive:criteria.some(x => x.value !== null && x.value >= x.limit)};
+}
+function pphLossResult(a, weight) {
+  const {total, after, unstable, cesarean, limit, period, criteria, byVolume, massive} = a;
+  const knownVolume = total !== null && total >= 0;
+  let html = knownVolume ? res('Суммарная кровопотеря',fmt(total, 2),'мл') : '';
+  const timing = {early:'Раннее · до 24 ч включительно', late:'Позднее · после 24 ч по 42-е сутки включительно', outside:'За пределами 42 суток'};
+  html += res('Срок начала', timing[period] || 'Не указан');
+  if (period === 'outside') html += call('Указанное время за пределами послеродового периода по определению КР.');
+  else if (byVolume || unstable === true) {
+    const why = byVolume && unstable === true ? 'Достигнут объёмный порог и отмечена гемодинамическая нестабильность из-за кровопотери.' :
+      byVolume ? 'Достигнут объёмный порог.' : 'Отмечена гемодинамическая нестабильность из-за кровопотери.';
+    html += call(why + (period ? ' Выполнен критерий послеродового кровотечения по КР.' : ' Уточните время начала после родов.'), 'warn');
+  } else if (knownVolume) {
+    html += call('Суммарный объём ниже порога для указанного родоразрешения.' +
+      (unstable === null ? ' Гемодинамическая нестабильность из-за кровопотери ещё не оценена.' : ' По введённым данным критерии определения пока не выполнены.'));
+  } else html += call('Укажите суммарный объём кровопотери и оцените её влияние на гемодинамику.');
+  for (const {label, value, limit} of criteria) {
+    if (value !== null && value >= 0) html += res(label, fmt(value, 2), 'мл', `Порог ≥ ${fmt(limit)} мл`, value >= limit ? 'warn' : '');
+  }
+  if (knownVolume && criteria.some(x => x.value > total)) html += call('Объём за указанный интервал превышает суммарный объём. Сверьте записи.', 'warn');
+  if (massive) html += call('Достигнут хотя бы один порог массивной акушерской кровопотери.', 'warn');
+  else if (criteria.some(x => x.value === null || x.value < 0)) html += call('Для оценки массивности укажите одномоментный объём или объём за 3 часа. Суммарная кровопотеря может охватывать другой интервал.');
+  html += calcDetails('Критерии послеродового кровотечения', [
+    `Для ${cesarean ? 'кесарева сечения' : 'вагинальных родов'} порог ≥ ${limit} мл. При гемодинамической нестабильности, обусловленной кровопотерей, учитывают любой клинически значимый объём.`,
+    period ? `От рождения до начала кровотечения ${fmt(after, 3)} ч. Границы — 24 ч и 42 суток (1008 ч).` : '',
+    'Для массивной кровопотери сравнивают одномоментный объём с ≥ 1500 мл или объём за 3 часа с ≥ 2500 мл.'
+  ], BLOOD_PPH_SOURCE);
+  if (knownVolume && weight > 0) {
+    const minVolume = 85 * weight, maxVolume = 100 * weight;
+    const minPercent = 100 * total / maxVolume, maxPercent = 100 * total / minVolume;
+    html += res('Доля расчётного ОЦК', `${fmt(minPercent, 1)}–${fmt(maxPercent, 1)}`, '%', 'Оценка на основе референса III триместра') +
+      calcDetails('Доля ОЦК', [
+        `ОЦК в III триместре ≈ масса × 85–100 мл/кг. ${fmt(weight, 3)} кг × 85–100 мл/кг ≈ ${fmt(minVolume, 2)}–${fmt(maxVolume, 2)} мл.`,
+        `Минимальная доля ≈ 100 × ${fmt(total, 2)} / ${fmt(maxVolume, 2)} = ${fmt(minPercent, 1)}%.`,
+        `Максимальная доля ≈ 100 × ${fmt(total, 2)} / ${fmt(minVolume, 2)} = ${fmt(maxPercent, 1)}%.`,
+        'Это ориентировочная доля, рассчитанная с использованием референса III триместра.'
+      ], BLOOD_PPH_SOURCE);
+  }
+  return sec('Оценка кровопотери', html);
+}
+
+function pphCryoDeficit(fib, weight, hct) {
+  if (!(fib >= 0 && fib < 2) || fib === null || !(weight > 0) || !(hct > 0 && hct < 100)) return '';
+  const plasmaMl = 70 * weight * (1 - hct / 100);
+  const deficitMg = (2 - fib) * plasmaMl;
+  const doses = deficitMg / 250;
+  return res('По дефициту фибриногена без ТЭГ/РОТЭМ', fmt(doses, 2), 'доз.', 'Цель расчёта 2 г/л · сверить с трансфузиологической службой') +
+    calcDetails('Криопреципитат по дефициту', [
+      `Объём плазмы = масса × 70 × (1 − Ht/100). ${fmt(weight, 3)} × 70 × (1 − ${fmt(hct, 3)}/100) ≈ ${fmt(plasmaMl, 2)} мл.`,
+      `Дефицит = (2 − ${fmt(fib, 3)}) мг/мл × ${fmt(plasmaMl, 2)} мл ≈ ${fmt(deficitMg, 2)} мг.`,
+      `Число доз = ${fmt(deficitMg, 2)} мг / 250 мг на дозу ≈ ${fmt(doses, 2)}. Это расчётное значение; уточните состав продукта и число выдаваемых доз.`
+    ], BLOOD_PPH_SOURCE);
+}
+
 reg({
   id: 'pph', g: 'Кровь', t: 'Послеродовое кровотечение', s: 'кровопотеря, компоненты, ТХК',
   sum() { const v = n('pp_ml'); return isN(v) ? `кровопотеря ${fmt(v)} мл` : ''; },
   view() {
-    return sec('Кровопотеря', grid(num('pp_ml', { l: 'Кровопотеря', u: 'мл' }), num('weight')) + seg('pp_cs', [['v', 'Роды через естественные пути'], ['cs', 'Кесарево сечение']], { l: 'Родоразрешение', def: 'v', w: 1 }) + `<div class="togs">${tog('pp_on', 'Кровотечение продолжается')}</div>`) +
+    return sec('Кровопотеря', grid(
+        num('pp_ml', {l:'Суммарная кровопотеря', u:'мл'}), num('weight'),
+        num('pp_hours', {l:'От рождения до начала кровотечения', u:'ч'}),
+        num('pp_single', {l:'Одномоментная кровопотеря', u:'мл'}),
+        num('pp_threeHours', {l:'Кровопотеря за 3 часа', u:'мл'})) +
+      seg('pp_cs', [['v','Роды через естественные пути'], ['cs','Кесарево сечение']], {l:'Родоразрешение', def:'v', w:1}) +
+      sel('pp_unstable', [['','Не оценено'], ['true','Да'], ['no','Нет']], {l:'Гемодинамическая нестабильность из-за кровопотери', w:1}) +
+      tog('pp_on', 'Кровотечение продолжается')) +
+      sec('Расчёт криопреципитата', sel('pp_visco', [['','Не указано'], ['true','Есть'], ['no','Нет']], {l:'Доступность ТЭГ / РОТЭМ', w:1})) +
       sec('Гемодинамика и анализы', grid(num('sbp'), num('dbp'), num('map'), num('hr'), num('hb'), num('plt'), num('fib'), num('inr'), num('aptt'), num('cai'), num('t'), num('ph'), num('lac'), num('hct'))) + sec('РОТЭМ (если есть)', grid(num('pp_a5', { l: 'FIBTEM A5', u: 'мм' }), num('pp_ct', { l: 'EXTEM CT', u: 'с' }), num('pp_mcf', { l: 'EXTEM MCF', u: 'мм' }), num('pp_ly', { l: 'EXTEM ML', u: '%' }))) + `<div id="out"></div>`;
   },
   out() {
-    const w = P().weight, ml = n('pp_ml'), cs = get('pp_cs') === 'cs', onb = on('pp_on');
-    let h = '';
-    const si = isN(n('hr')) && isN(n('sbp')) && n('sbp') > 0 ? n('hr') / n('sbp') : null;
-    if (isN(ml)) {
-      const thr = cs ? 1000 : 500; const bcv = isN(w) ? [85 * w, 100 * w] : null; const pct = bcv ? [ml / bcv[1] * 100, ml / bcv[0] * 100] : null;
-      const mass = ml >= 1500;
-      h += `<div class="bigs">${big('Кровопотеря', fmt(ml), 'мл', `${ml >= thr ? `<b>послеродовое кровотечение</b> (≥ ${thr} мл ${cs ? 'при КС' : 'после родов'})` : `ниже порога ПРК (${thr} мл)`}${pct ? ` · ${fmt(pct[0])}–${fmt(pct[1])}% ОЦК (ОЦК ${fmt(bcv[0] / 1000, 1)}–${fmt(bcv[1] / 1000, 1)} л при 85–100 мл/кг)` : ''}${mass ? ' · <b>массивная</b> (> 1500 мл одномоментно — 25–30% ОЦК, или > 2500 мл за 3 ч)' : ''}`, mass ? 'bad' : ml >= thr ? 'warn' : 'ok')}${isN(si) ? big('Шоковый индекс', fmt(si, 2), 'ЧСС / АДс', si > 1 ? '> 1,0 — вероятна потребность в трансфузии' : 'норма после родов 0,7–0,9', si > 1 ? 'bad' : si > 0.9 ? 'warn' : 'ok') : ''}</div>`;
-    }
+    const w = P().weight, onb = on('pp_on');
+    const loss = pphLoss();
+    let h = pphLossResult(loss, w);
+    h += shockIndexResult(n('hr'), n('sbp'), {postpartum:true});
     const st = [];
     const hb = n('hb'), plt = n('plt'), fib = n('fib'), cai = n('cai'), t = n('t'), ph = n('ph');
     if (isN(hb)) st.push(`${kr('pph')}Hb ${fmt(hb)} г/л: ${hb < 70 ? '<b>< 70 при продолжающемся кровотечении — абсолютное показание к эритроцитам</b>' : 'выше 70 — эритроциты только при признаках гемической гипоксии'}; цель > 70. Эритроциты — не позднее 40 мин от диагноза.`);
     if (isN(plt)) st.push(`${kr('pph')}Тромбоциты ${fmt(plt)}: ${plt < 50 || (onb && plt < 80) ? `<b>трансфузия</b> (< 50, при продолжающемся кровотечении < 80) — 1 доза на 10 кг${isN(w) ? ` = ${Math.ceil(w / 10)} доз` : ''}` : 'трансфузия не нужна'}; цель > 50.`);
-    if (isN(fib)) st.push(`${kr('pph')}Фибриноген ${fmt(fib, 1)} г/л: ${fib < 2 ? `<b>< 2 — криопреципитат</b> 1 доза на 5 кг${isN(w) ? ` = <b>${Math.ceil(w / 5)} доз</b>` : ''} (даже при нормальных ПВ/АЧТВ); 2 дозы повышают фибриноген ≈ на 1 г/л${isN(w) && isN(n('hct')) ? `; по формуле КР (без ТЭГ/РОТЭМ): (2 − ${fmt(fib, 1)}) × ${fmt(w)} × 70 × (1 − ${fmt(n('hct') / 100, 2)}) / 250 = <b>${Math.ceil((2 - fib) * w * 70 * (1 - n('hct') / 100) / 250)} доз</b>` : ''}` : 'не ниже 2 — достаточно'}; цель ≥ 2 г/л или FIBTEM A5 ≥ 12 мм${isN(n('pp_a5')) ? ` (сейчас ${fmt(n('pp_a5'))})` : ''}.`);
-    const r = isN(n('aptt')) && isN(P().apttN) ? n('aptt') / P().apttN : null;
-    if (isN(n('inr')) || isN(r)) { const hi = (isN(n('inr')) && n('inr') >= 1.5) || (isN(r) && r >= 1.5); st.push(`${kr('pph')}${hi ? '<b>ПВ/АЧТВ ≥ 1,5 × нормы при кровотечении — СЗП 15–20 мл/кг</b>' : 'СЗП 15–20 мл/кг — при ПВ/АЧТВ ≥ 1,5 × нормы и продолжающемся кровотечении'}${isN(w) ? ` (${fmt(15 * w)}–${fmt(20 * w)} мл)` : ''}; может потребоваться больше.`); }
+    if (fib !== null && fib >= 0) {
+      st.push(`${kr('pph')}Фибриноген ${fmt(fib, 3)} г/л · ориентир ≥ 2 г/л. При РОТЭМ КР приводят FIBTEM A5 ≥ 12 мм.`);
+      if (onb && loss.period !== 'outside' && fib < 2) {
+        const visco = binaryAssessment('pp_visco');
+        const deficit = visco === false ? pphCryoDeficit(fib, w, n('hct')) : '';
+        h += sec('Криопреципитат', pphCryoStart(fib, w) + deficit +
+          (visco === null ? call('Укажите, доступны ли ТЭГ / РОТЭМ. Формула по дефициту применяется при их отсутствии.') :
+          visco === false && !deficit ? call('Для расчёта по дефициту нужны масса тела и Ht в процентах.') : '') +
+          (deficit ? '<p class="mini">КР приводят стартовый расчёт и расчёт по дефициту в разных условиях. Выберите применимый подход с учётом клиники и локального протокола.</p>' : ''));
+      }
+    }
+    const ap = n('aptt'), apLimit = n('apttN'), pt = n('cg_pt'), ptLimit = n('cg_ptN');
+    const exceedsLimit = (ap > 0 && apLimit > 0 && ap / apLimit > 1.5) || (pt > 0 && ptLimit > 0 && pt / ptLimit > 1.5);
+    if (onb && exceedsLimit) st.push(`${kr('pph')}ПВ или АЧТВ выше 1,5 × ВГН на фоне продолжающегося кровотечения. См. рекомендации по СЗП. <a href="#coag">Расчёт отношений ПВ и АЧТВ</a>.`);
     st.push(`${kr('pph')}Без тромбоцитов и криопреципитата — эритроциты : СЗП 1 : 1 или 4 : 6; протокол массивной трансфузии 1 : 1 : 1 : 1 (доказательств при ПРК мало). Коагулограмма — не реже чем каждые 30 мин.`);
     st.push(`${kr('pph')}Транексамовая кислота: 15 мг/кг${isN(w) ? ` = ${fmt(15 * w)} мг` : ' (≈ 1 г)'} в/в за 10 мин при кровопотере до 1000 мл; при продолжении — до 4 г; повтор через 8 ч. Профилактика — 1 г (КС, высокий риск).`);
     if (isN(cai)) st.push(`${kr('pph')}Ca²⁺ ${fmt(cai, 2)}: ${cai < 0.9 ? '<b>< 0,9 при массивной трансфузии — кальция хлорид</b>' : 'выше 0,9'}.`);
     st.push(`${kr('pph')}КПК 10–15 МЕ/кг${isN(w) ? ` (${fmt(10 * w)}–${fmt(15 * w)} МЕ)` : ''} — по ROTEM (EXTEM CT > 80 с при FIBTEM A5 ≥ 12)${isN(n('pp_ct')) ? `; EXTEM CT сейчас ${fmt(n('pp_ct'))}` : ''}; нет эффекта за 20 мин — повторить.`);
     const a5 = n('pp_a5'), ct = n('pp_ct'), mcf = n('pp_mcf'), ly = n('pp_ly'); const ro = [];
     if (isN(a5) && a5 < 12) ro.push(`FIBTEM A5 ${fmt(a5)} < 12 — дефицит фибриногена: криопреципитат до цели 16 мм (5 доз на 80 кг ≈ +2 мм)${isN(w) ? ` → ≈ ${Math.ceil((16 - a5) / 2 * 5 * w / 80)} доз` : ''}.`);
-    if (isN(ct) && ct > 100) ro.push(`EXTEM CT ${fmt(ct)} > 100 с — выраженный дефицит факторов: КПК 20 МЕ/кг${isN(w) ? ` (${fmt(20 * w)} МЕ)` : ''} или СЗП 20–30 мл/кг${isN(w) ? ` (${fmt(20 * w)}–${fmt(30 * w)} мл)` : ''}; рассмотреть rFVIIa 90–110 мкг/кг.`);
-    else if (isN(ct) && ct > 80) ro.push(`EXTEM CT ${fmt(ct)} > 80 с — дефицит факторов${isN(a5) && a5 < 12 ? ' (оценивать после коррекции фибриногена: при FIBTEM A5 < 12 CT может быть удлинён)' : ''}: КПК 10–15 МЕ/кг${isN(w) ? ` (${fmt(10 * w)}–${fmt(15 * w)} МЕ)` : ''} или СЗП 12–15 мл/кг${isN(w) ? ` (${fmt(12 * w)}–${fmt(15 * w)} мл)` : ''}.`);
-    if (isN(mcf) && mcf < 45 && (!isN(a5) || a5 > 12)) ro.push(`EXTEM MCF ${fmt(mcf)} < 45 при FIBTEM A5 > 12 — тромбоцитопения / тромбоцитопатия: тромбоконцентрат 1 доза на 10 кг${isN(w) ? ` (${Math.ceil(w / 10)})` : ''}.`);
+    if (isN(ct) && ct > 100 && a5 >= 12) ro.push(`EXTEM CT ${fmt(ct)} > 100 с — выраженный дефицит факторов: КПК 20 МЕ/кг${isN(w) ? ` (${fmt(20 * w)} МЕ)` : ''} или СЗП 20–30 мл/кг${isN(w) ? ` (${fmt(20 * w)}–${fmt(30 * w)} мл)` : ''}; рассмотреть rFVIIa 90–110 мкг/кг.`);
+    else if (isN(ct) && ct > 80 && a5 >= 12) ro.push(`EXTEM CT ${fmt(ct)} > 80 с — дефицит факторов${isN(a5) && a5 < 12 ? ' (оценивать после коррекции фибриногена: при FIBTEM A5 < 12 CT может быть удлинён)' : ''}: КПК 10–15 МЕ/кг${isN(w) ? ` (${fmt(10 * w)}–${fmt(15 * w)} МЕ)` : ''} или СЗП 12–15 мл/кг${isN(w) ? ` (${fmt(12 * w)}–${fmt(15 * w)} мл)` : ''}.`);
+    if (isN(ct) && ct > 80 && !(a5 >= 12)) ro.push('Перед интерпретацией EXTEM CT уточните FIBTEM A5 и при дефиците скорректируйте фибриноген.');
+    if (isN(mcf) && mcf < 45 && a5 >= 12) ro.push(`EXTEM MCF ${fmt(mcf)} < 45 при FIBTEM A5 ≥ 12 — тромбоцитопения / тромбоцитопатия: тромбоконцентрат 1 доза на 10 кг${isN(w) ? ` (${Math.ceil(w / 10)})` : ''}.`);
     if (isN(ly) && ly > 15) ro.push(`EXTEM ML ${fmt(ly)}% > 15 — гиперфибринолиз: транексамовая кислота 15 мг/кг${isN(w) ? ` (${fmt(15 * w)} мг)` : ''} за 10 мин.`);
     if (ro.length) h += sec('По РОТЭМ', steps(ro.map(x => kr('pph') + x)) + '<p class="mini">После коррекции — повторить РОТЭМ / ТЭГ.</p>');
     const vii = [isN(t) && t < 34 ? `t ${fmt(t, 1)} < 34` : '', isN(ph) && ph < 7.2 ? `pH ${fmt(ph, 2)} < 7,2` : '', isN(plt) && plt < 50 ? 'тромбоциты < 50' : '', isN(fib) && fib < 0.5 ? 'фибриноген < 0,5' : ''].filter(Boolean);
@@ -88,34 +187,78 @@ reg({
 });
 
 /* ---------- кардиогенный шок ---------- */
-const SCAI = { A: 'риск — гемодинамика стабильна', B: 'начинающийся («компенсированный»): гипотензия без гипоперфузии', C: 'классический: нужны инотропы / вазопрессоры, лактат повышен, СИ снижен', D: 'ухудшение несмотря на ≥ 30 мин начальной терапии — эскалация', E: 'терминальный: рефрактерная остановка, зависимость от МПК' };
+const SCAI = {
+  A:'Риск шока при стабильной гемодинамике.',
+  B:'Начальная нестабильность без признаков гипоперфузии.',
+  C:'Классический шок: гипоперфузия требует гемодинамической поддержки.',
+  D:'Ухудшение: исходная стратегия поддержки не восстанавливает перфузию, требуется эскалация.',
+  E:'Крайне тяжёлый рефрактерный шок или циркуляторный коллапс.'
+};
+const CS_FAR = ['https://intensive-care.ru/index.php/acc/article/view/672', 'ФАР · «Кардиогенный шок», 2025'];
 function lacClear() {
-  const p = P(); const pts = []; for (const iso of [dAdd(p.day, -1), p.day]) { const d = p.days[iso]; if (!d) continue; for (const x of hist('lac', d)) if (x.t && isN(x.v)) pts.push({ x: tAt(iso, x.t), v: x.v }); }
-  pts.sort((a, b) => a.x - b.x); if (pts.length < 2) return null; const a = pts[0], b = pts[pts.length - 1];
-  return { c: (a.v - b.v) / a.v * 100, h: (b.x - a.x) / 3600e3, a, b };
+  const patient = P(), points = [];
+  for (const iso of [dAdd(patient.day, -1), patient.day]) {
+    const day = patient.days[iso];
+    if (!day) continue;
+    for (const {t,v} of hist('lac', day)) {
+      if (!t || !(v > 0)) continue;
+      const timestamp = tAt(iso, t);
+      if (timestamp !== null) points.push({timestamp,v,iso,t});
+    }
+  }
+  points.sort((a,b) => a.timestamp - b.timestamp);
+  const a = points[0], b = points.at(-1);
+  if (!a || a.timestamp >= b.timestamp) return null;
+  return {c:100 * (a.v - b.v) / a.v, h:(b.timestamp - a.timestamp) / 3600000, a, b};
 }
+function lacClearResult() {
+  const lc = lacClear();
+  if (!lc) return call('Для динамики нужны два положительных значения лактата с разным временем за выбранные или предыдущие сутки.');
+  const describe = x => `${fmt(x.v, 3)} ммоль/л (${dRu(x.iso)} ${x.t})`;
+  return res('Изменение лактата · расчётный клиренс', sgn(lc.c, 2), '%',
+    `${describe(lc.a)} → ${describe(lc.b)} · ${fmt(lc.h, 2)} ч. ${lc.c > 0 ? 'Снижение' : lc.c < 0 ? 'Рост' : 'Без изменений'}`) +
+    calcDetails('Динамика лактата', [
+      'Берутся первый и последний замеры с известным временем в пределах выбранных и предыдущих суток.',
+      `100 × (${fmt(lc.a.v, 3)} − ${fmt(lc.b.v, 3)}) / ${fmt(lc.a.v, 3)} ≈ ${sgn(lc.c, 2)}%.`,
+      'Оценивайте изменение вместе с интервалом и перфузией. В КР ФАР не установлен универсальный клинический порог клиренса для кардиогенного шока.'
+    ], CS_FAR);
+}
+function scaiResult(stage) {
+  return res('Стадия SCAI', stage || '—', '', stage ? SCAI[stage] : 'Укажите стадию по клинической оценке', stage === 'D' || stage === 'E' ? 'bad' : stage === 'C' || stage === 'B' ? 'warn' : '') +
+    calcDetails('Стадия SCAI', [
+      'Стадия определяется по гемодинамике, признакам гипоперфузии и ответу на поддержку. В карточке сохраняется стадия, выбранная врачом.',
+      ...Object.entries(SCAI).map(([id, meaning]) => id + ' · ' + meaning)
+    ], CS_FAR) +
+    (!stage && (on('cs_d') || on('cs_e')) ? call('В старой записи отмечено ухудшение или рефрактерное состояние. Проверьте критерии и внесите стадию.') : '');
+}
+
 reg({
   id: 'cs', g: 'Гемодинамика', t: 'Кардиогенный шок', s: 'SCAI, препараты, ЭКМО',
   sum() { const s = csStage(); return s ? 'SCAI ' + s : ''; },
   view() {
-    return sec('Гемодинамика и перфузия', grid(num('sbp'), num('dbp'), num('map'), num('hr'), num('lac'), num('scvo2'), num('cs_ci', { l: 'Сердечный индекс', u: 'л/мин/м²', h: 'если пусто — из раздела «СВ по Фику»' }), num('cs_pcwp', { l: 'ДЗЛА', u: 'мм рт. ст.' }), num('cs_ef', { l: 'ФВ ЛЖ', u: '%' }), num('spo2'), num('pao2'), num('paco2'), num('ph'), num('rr')) +
-      `<div class="togs">${tog('cs_ment', 'Нарушение сознания')}${tog('cs_cold', 'Холодная влажная кожа, симптом белого пятна > 3 с')}${tog('cs_cong', 'Застой в лёгких (клиника / рентген)')}${tog('cs_d', 'Ухудшение несмотря на ≥ 30 мин терапии')}${tog('cs_e', 'Рефрактерная остановка / зависимость от механической поддержки')}${tog('cs_rv', 'Преимущественно правожелудочковая недостаточность')}</div>`) + `<div id="out"></div>`;
+    return sec('Стадия шока', sel('cs_stage', [['','Не оценена'], ...Object.entries(SCAI).map(([id,meaning]) => [id, id + ' · ' + meaning])], {l:'Стадия SCAI по оценке врача',w:1})) +
+      sec('Гемодинамика и перфузия', grid(num('sbp'), num('dbp'), num('map'), num('hr'), num('lac'), num('scvo2'), num('cs_ci', { l: 'Сердечный индекс', u: 'л/мин/м²', h: 'если пусто — из раздела «СВ по Фику»' }), num('cs_pcwp', { l: 'ДЗЛА', u: 'мм рт. ст.' }), num('cs_ef', { l: 'ФВ ЛЖ', u: '%' }), num('spo2'), num('pao2'), num('paco2'), num('ph'), num('rr')) +
+      `<div class="togs">${tog('cs_ment', 'Нарушение сознания')}${tog('cs_cold', 'Холодная влажная кожа, симптом белого пятна > 3 с')}${tog('cs_cong', 'Застой в лёгких (клиника / рентген)')}${tog('cs_rv', 'Преимущественно правожелудочковая недостаточность')}</div>`) + `<div id="out"></div>`;
   },
   out() {
-    const st = csStage(); const sbp = n('sbp'), m = mapNow(), lac = n('lac'), sv = n('scvo2'); const ci = csCI(); const d = infDoses(); const w0 = P().weight; const vis = d.ne || d.epi || d.dopa || d.dobu || d.mil || d.vasoUmin ? C.vis({ ...d, vasoUkgmin: d.vasoUmin && isN(w0) ? d.vasoUmin / w0 : 0 }) : null;
+    const st = csStage(), sbp = n('sbp'), m = mapNow(), lac = n('lac'), sv = n('scvo2'), ci = csCI(), d = infDoses();
     const uoh = (D().uoh || []).slice(-1)[0]; const uo = uoh && isN(uoh.ml) ? uoh.ml : null;
-    let h = `<div class="bigs">${big('Стадия SCAI', st || '—', '', st ? SCAI[st] : 'введите АД и признаки перфузии', st >= 'D' ? 'bad' : st === 'C' ? 'warn' : st === 'B' ? 'warn' : 'ok')}${isN(ci) ? big('Сердечный индекс', fmt(ci, 1), 'л/мин/м²', ci < 2.2 ? '< 2,2 — критерий для ВА-ЭКМО (при рефрактерной гипоперфузии)' : '', ci < 2.2 ? 'bad' : 'ok') : ''}</div>`;
+    let h = scaiResult(st);
+    if (isN(ci)) h += res('Сердечный индекс', fmt(ci, 2), 'л/мин/м²', n('cs_ci') === null ? 'Из расчёта по Фику' : 'Введён вручную');
     const crit = [
       [isN(sbp) ? sbp < 90 || !!(d.ne || d.epi || d.dopa || d.dobu) : null, `Гипотензия > 30 мин: АД сист. < 90 или нужны препараты, чтобы держать > 90${isN(sbp) ? ` (сейчас ${fmt(sbp)}${vasoNow() ? ', ' + vasoNow() : ''})` : ''}`],
       [on('cs_ment') || on('cs_cold') || (isN(uo) && uo < 30) || (isN(lac) && lac > 2) ? true : (isN(lac) ? false : null), `Гипоперфузия: сознание, холодная кожа, диурез < 30 мл/ч${isN(uo) ? ` (последний час ${fmt(uo)})` : ''}, лактат > 2${isN(lac) ? ` (${fmt(lac, 1)})` : ''}`],
       [on('cs_cong') || (isN(n('cs_pcwp')) && n('cs_pcwp') > 18) ? true : null, `Высокое давление наполнения ЛЖ: застой, ДЗЛА > 18${isN(n('cs_pcwp')) ? ` (${fmt(n('cs_pcwp'))})` : ''}`],
       [isN(n('cs_ef')) ? n('cs_ef') < 40 : null, `Кардиальная причина: ФВ ЛЖ < 40%${isN(n('cs_ef')) ? ` (${fmt(n('cs_ef'))}%)` : ''} или структурное поражение`]];
     h += sec('Критерии', `<div class="wean">${crit.map(([s, t]) => `<div class="sf ${s === true ? 'on' : s === false ? 'no' : ''}"><span>${s === true ? '✓' : s === false ? '✗' : '—'}</span><span>${kr('cs')}${t}</span></div>`).join('')}</div>`);
-    const dr = [`${kr('cs')}Вазопрессор первой линии — <b>норадреналин</b>; инотроп первой линии — <b>добутамин</b>.`, `${kr('cs')}Левосимендан — после стабилизации гемодинамики препаратами первой линии.`, `${kr('cs')}Адреналин — не препарат первой линии (больше рефрактерного шока и летальности).${d.epi ? ' <b>Сейчас вводится адреналин.</b>' : ''}`, `${kr('cs')}Дофамин — при клинически значимой брадикардии.${d.dopa && isN(n('hr')) && n('hr') > 100 ? ' <b>Сейчас дофамин при тахикардии.</b>' : ''}`, `${kr('cs')}Фенилэфрин — если инотропы неуместны (вазопрессин в РФ не зарегистрирован, милринон тоже).`];
-    if (isN(vis)) dr.push(`${kr('cs')}VIS сейчас ${fmt(vis, 1)} — используется для решения о механической поддержке.`);
+    const dr = [`${kr('cs')}Вазопрессор первой линии — <b>норадреналин</b>; инотроп первой линии — <b>добутамин</b>.`, `${kr('cs')}Левосимендан — после стабилизации гемодинамики препаратами первой линии.`, `${kr('cs')}Адреналин — не препарат первой линии (больше рефрактерного шока и летальности).${d.epi ? ' <b>Сейчас вводится адреналин.</b>' : ''}`, `${kr('cs')}Дофамин — при клинически значимой брадикардии.${d.dopa && isN(n('hr')) && n('hr') > 100 ? ' <b>Сейчас дофамин при тахикардии.</b>' : ''}`, `${kr('cs')}Место фенилэфрина уточняют по клинической ситуации и КР.`];
     h += sec('Препараты', steps(dr) + (vasoNow() ? `<p class="mini">Сейчас: ${vasoNow()}. Дозы — в разделе «Вазопрессоры и кардиотоники».</p>` : ''));
-    const lc = lacClear();
-    h += sec('Перфузия', `<div class="rs">${isN(lac) ? res('Лактат', fmt(lac, 1), 'ммоль/л', lac >= 5 ? '≥ 5 — высокая 30-дневная летальность' : lac > 2 ? '> 2 — гипоперфузия' : 'норма', lac >= 5 ? 'bad' : lac > 2 ? 'warn' : 'ok') : ''}${lc ? res('Клиренс лактата', fmt(lc.c), '%', `${fmt(lc.a.v, 1)} → ${fmt(lc.b.v, 1)} за ${fmt(lc.h, 1)} ч; < 10% за 12 ч — высокий риск`, lc.c < 10 ? 'warn' : 'ok') : ''}${isN(sv) ? res('ScvO₂', fmt(sv), '%', sv < 55 ? '< 55 — критерий для ВА-ЭКМО' : sv < 60 ? '< 60 с лактатом — тяжёлая гипоперфузия' : sv > 70 ? 'цель > 70 достигнута' : 'цель > 70', sv < 60 ? 'bad' : sv <= 70 ? 'warn' : 'ok') : ''}</div><p class="mini">${kr('cs')}Лактат повторять (например, через 8, 12 и 24 ч). В стадии D ScvO₂ может быть ложно нормальной.</p>`);
+    h += vasoIndexResult(d, P().weight, 'vis');
+    h += sec('Перфузия',
+      (isN(lac) ? res('Лактат', fmt(lac, 2), 'ммоль/л', observationSource('lac')) : '') +
+      lacClearResult() +
+      (isN(sv) ? res('ScvO₂', fmt(sv), '%', observationSource('scvo2')) : '') +
+      '<p class="mini">' + bloodSource(CS_FAR) + '</p>');
     const ox = [`${kr('cs')}SpO₂ > 90% (обычно 90–94%); кислород не нужен при SpO₂ > 90% и PaO₂ > 60.`, `${kr('cs')}НИВЛ / высокопоточный кислород — при SpO₂ < 90%, PaO₂ < 60 или ЧД > 25 несмотря на кислород; интубация — при PaO₂ < 60, PaCO₂ > 50 или pH < 7,35 несмотря на НИВЛ.`, `${kr('cs')}Протективная ИВЛ 6–8 мл/кг; PEEP ${on('cs_rv') ? '<b>3–5</b> при правожелудочковой недостаточности' : '5–10 при левожелудочковой (3–5 — при правожелудочковой)'}.`];
     h += sec('Оксигенация', steps(ox));
     const ec = [[isN(ci) ? ci < 2.2 : null, 'СИ < 2,2 л/мин/м²'], [isN(lac) ? lac > 5 : null, 'Лактат > 5 ммоль/л'], [isN(sv) ? sv < 55 : null, 'ScvO₂ < 55%'], [(d.ne || d.epi || d.dopa) && d.dobu ? ((isN(m) && m < 60) || (isN(sbp) && sbp < 90) || on('cs_ment') || (isN(uo) && uo < 30)) : null, 'Гипоперфузия (САД < 60, АД сист. < 90, сознание, диурез < 30 мл/ч) несмотря на вазопрессор + инотроп и коррекцию волемии']];
@@ -125,10 +268,6 @@ reg({
 });
 function csCI() { const v = n('cs_ci'); if (isN(v)) return v; try { const f = fickCalc(); return f && isN(f.ci) ? f.ci : null; } catch (e) { return null; } }
 function csStage() {
-  if (on('cs_e')) return 'E'; if (on('cs_d')) return 'D';
-  const sbp = n('sbp'), m = mapNow(), lac = n('lac'); const d = infDoses(); const drugs = !!(d.ne || d.epi || d.dopa || d.dobu || d.levo);
-  const uoh = (D().uoh || []).slice(-1)[0]; const hypo = on('cs_ment') || on('cs_cold') || (isN(lac) && lac > 2) || (uoh && isN(uoh.ml) && uoh.ml < 30);
-  const hyp = (isN(sbp) && sbp < 90) || (isN(m) && m < 60);
-  if (drugs && hypo) return 'C'; if (hypo && hyp) return 'C'; if (hyp) return 'B';
-  if (!isN(sbp) && !isN(m)) return null; return 'A';
+  const stage = get('cs_stage');
+  return Object.hasOwn(SCAI, stage) ? stage : null;
 }

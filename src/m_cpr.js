@@ -8,8 +8,53 @@ const cprS = () => { const L = P().cpr || []; const s = L[L.length - 1]; return 
 const mmss = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const clk = t => new Date(t).toTimeString().slice(0, 5);
 const isoL = t => new Date(t).toLocaleDateString('sv');
+const CPR_DOSE_NAMES = {adr:'Адреналин',amio:'Амиодарон',lido:'Лидокаин'};
+const CPR_GUIDELINE = 'https://www.reanimatology.com/rmt/article/view/2614';
+function cprDose(event) {
+  if (isN(event.mg) && event.mg > 0) return event.mg;
+  const name = CPR_DOSE_NAMES[event.k];
+  const legacy = name && event.txt?.match(new RegExp('^'+name+' ([0-9]+(?:[.,][0-9]+)?) мг'));
+  return legacy ? parse(legacy[1]) : null;
+}
+function cprDoseSummary(s,key) {
+  const values = s.log.filter(x=>x.k===key && !x.void).map(cprDose);
+  const known = values.filter(isN);
+  const sum = known.reduce((a,b)=>a+b,0);
+  return (known.length || !values.length ? fmt(sum,3)+' мг' : 'доза неизвестна') +
+    (known.length && known.length < values.length ? ' + доза не указана в '+(values.length-known.length)+' зап.' : '');
+}
+function cprEventText(event) {
+  const corrected = event.corrections?.length ? ' · исправлено' : '';
+  return event.txt + corrected + (event.void ? ' · отменена запись' : '');
+}
+function cprJournal(s) {
+  return '<div class="cprlog">'+s.log.slice().reverse().map(x=>{
+    const edit = CPR_DOSE_NAMES[x.k] && !x.void ? ` <button type="button" class="chip" data-a="cprEdit" data-session="${esc(s.id)}" data-index="${s.log.indexOf(x)}">Исправить дозу</button>` : '';
+    const history = x.corrections?.length ? det('История правок',x.corrections.map(v=>'<p>'+esc(apacheDateTime(v.at)+' · '+v.from+' → '+v.to+' · '+v.reason)+'</p>').join('')) : '';
+    return `<div><b>${mmss(x.t-s.t0)}</b><small>${clk(x.t)}</small><span>${esc(cprEventText(x))}${edit}${history}</span></div>`;
+  }).join('')+'</div>';
+}
+A.cprEdit = button => {
+  const episode = (P().cpr || []).find(x=>x.id===button.dataset.session);
+  const event = episode?.log[Number(button.dataset.index)];
+  if (!event || !CPR_DOSE_NAMES[event.k] || event.void) return;
+  const before = cprDose(event);
+  dlg(`<h3>${CPR_DOSE_NAMES[event.k]} · ${clk(event.t)}</h3><div class="grid">
+    <label class="fld">Фактическая доза, мг<input id="cprActualDose" inputmode="decimal" value="${esc(before ?? '')}"></label>
+    <label class="fld">Причина исправления<input id="cprFixReason" type="text"></label></div>`,
+    [{t:'Назад',cls:'ghost'},{t:'Сохранить',f:()=>{
+      const mg = parse($('#cprActualDose').value), reason = $('#cprFixReason').value.trim();
+      if (!(mg > 0) || !reason) { $('#dlg').hidden=false; toast('Укажите положительную дозу и причину'); return; }
+      if (mg === before) return;
+      (event.corrections ||= []).push({at:Date.now(),from:isN(before) ? fmt(before,3)+' мг' : 'неизвестно',to:fmt(mg,3)+' мг',reason});
+      event.originalText ??= event.txt;
+      event.mg=mg;
+      event.txt=CPR_DOSE_NAMES[event.k]+' '+fmt(mg,3)+' мг';
+      save(); render(true);
+    }}]);
+};
 function cprStat(s) {
-  const L = s.log; const cnt = k => L.filter(x => x.k === k).length;
+  const L = s.log.filter(x=>!x.void); const cnt = k => L.filter(x => x.k === k).length;
   const last = k => { for (let i = L.length - 1; i >= 0; i--) if (k.includes(L[i].k)) return L[i]; return null; };
   const rh = last(['vf', 'asys', 'pea']);
   return { sh: cnt('shock'), adr: cnt('adr'), am: cnt('amio'), li: cnt('lido'), rh: rh && rh.k, lastRh: last(['vf', 'asys', 'pea', 'start', 'shock']), lastAdr: last(['adr']), shocks: L.filter(x => x.k === 'shock') };
@@ -31,23 +76,29 @@ function cprNext(s) {
 }
 function cprText(s) {
   const st = cprStat(s); const dur = (s.end || Date.now()) - s.t0;
-  const head = `СЛР ${dRu(isoL(s.t0))}, начало ${clk(s.t0)}${s.end ? `, окончание ${clk(s.end)}` : ''}, длительность ${mmss(dur)}. Разрядов: ${st.sh}; адреналин: ${st.adr} мг${st.am ? `; амиодарон: ${st.am === 1 ? 300 : 450} мг` : ''}${st.li ? `; лидокаин: ${st.li === 1 ? 100 : 150} мг` : ''}.${s.out ? ' Исход: ' + (s.out === 'rosc' ? 'восстановление спонтанного кровообращения' : 'реанимационные мероприятия прекращены') + '.' : ''}`;
+  const head = `СЛР ${dRu(isoL(s.t0))}, начало ${clk(s.t0)}${s.end ? `, окончание ${clk(s.end)}` : ''}, длительность ${mmss(dur)}. Разрядов: ${st.sh}; адреналин: ${cprDoseSummary(s,'adr')}${st.am ? `; амиодарон: ${cprDoseSummary(s,'amio')}` : ''}${st.li ? `; лидокаин: ${cprDoseSummary(s,'lido')}` : ''}.${s.out ? ' Исход: ' + (s.out === 'rosc' ? 'восстановление спонтанного кровообращения' : 'реанимационные мероприятия прекращены') + '.' : ''}`;
   const h = Object.entries(s.h || {}).filter(([, v]) => v).map(([k, v]) => `${(H4T4.find(x => x[0] === k) || [, k])[1]} — ${v === 'y' ? 'выявлено/устраняется' : 'исключено'}`);
-  return head + (h.length ? '\nОбратимые причины: ' + h.join('; ') + '.' : '') + '\n' + s.log.map(x => `${mmss(x.t - s.t0)} (${clk(x.t)}) — ${x.txt}`).join('\n');
+  return head + (h.length ? '\nОбратимые причины: ' + h.join('; ') + '.' : '') + '\n' + s.log.map(x => `${mmss(x.t - s.t0)} (${clk(x.t)}) — ${cprEventText(x)}`).join('\n');
 }
 function cprLog(k, txt, extra) { const s = cprS(); if (!s) return; s.log.push({ t: Date.now(), k, txt, ...(extra || {}) }); save(); render(true); try { navigator.vibrate && navigator.vibrate(60); } catch (e) { } }
 A.cprStart = () => { const p = P(); (p.cpr ||= []).push({ id: uid(), t0: Date.now(), end: null, out: null, h: {}, log: [{ t: Date.now(), k: 'start', txt: 'Начало СЛР: компрессии 30:2' }] }); save(); render(true); cprWake(true); };
 A.cprRh = b => { const k = b.dataset.k; cprLog(k, 'Ритм: ' + CPR_RH[k]); };
 A.cprShock = () => { const n = cprStat(cprS()).sh + 1; const j = parse(S.set.cprJ); cprLog('shock', `Разряд № ${n}${isN(j) ? ', ' + j + ' Дж' : ''}`); };
-A.cprAdr = () => cprLog('adr', `Адреналин 1 мг в/в (№ ${cprStat(cprS()).adr + 1})`);
-A.cprAmio = () => { const n = cprStat(cprS()).am; cprLog('amio', `Амиодарон ${n ? 150 : 300} мг в/в`); };
-A.cprLido = () => { const n = cprStat(cprS()).li; cprLog('lido', `Лидокаин ${n ? 50 : 100} мг в/в`); };
+A.cprAdr = () => cprLog('adr', `Адреналин 1 мг (№ ${cprStat(cprS()).adr + 1})`,{mg:1});
+A.cprAmio = () => { const n = cprStat(cprS()).am; cprLog('amio', `Амиодарон ${n ? 150 : 300} мг`,{mg:n ? 150 : 300}); };
+A.cprLido = () => { const n = cprStat(cprS()).li; cprLog('lido', `Лидокаин ${n ? 50 : 100} мг`,{mg:n ? 50 : 100}); };
 A.cprEv = b => cprLog('ev', b.dataset.t);
 A.cprNote = () => dlg(`<h3>Запись в журнал СЛР</h3><div class="grid"><label class="fld w"><span class="fl">Что сделано</span><span class="fi"><input id="cpN" type="text" placeholder="например, EtCO₂ 18; K⁺ 7,2 — CaCl₂ 10 мл"></span></label></div>`, [{ t: 'Отмена' }, { t: 'Записать', cls: 'pri', f: () => { const v = $('#cpN').value.trim(); if (v) cprLog('note', v); } }]);
 A.cprEt = () => dlg(`<h3>EtCO₂</h3><div class="grid"><label class="fld"><span class="fl">EtCO₂</span><span class="fi"><input id="cpE" type="text" inputmode="decimal"><em>мм рт. ст.</em></span></label></div>`, [{ t: 'Отмена' }, { t: 'Записать', cls: 'pri', f: () => { const v = parse($('#cpE').value); if (isN(v)) cprLog('et', `EtCO₂ ${fmt(v)} мм рт. ст.`, { v }); } }]);
-A.cprUndo = () => { const s = cprS(); if (s && s.log.length > 1) { const x = s.log.pop(); save(); render(true); toast('Отменено: ' + x.txt); } };
+A.cprUndo = () => {
+  const s = cprS();
+  const event = s?.log.findLast(x=>!x.void && x.k!=='start');
+  if (!event) return;
+  event.void = Date.now();
+  save(); render(true); toast('Отменено: '+event.txt);
+};
 A.cprH = b => { const s = cprS() || (P().cpr || []).slice(-1)[0]; if (!s) return; const k = b.dataset.k; const v = (s.h ||= {})[k]; s.h[k] = v === 'y' ? 'n' : v === 'n' ? '' : 'y'; save(); render(true); };
-A.cprEnd = b => { const s = cprS(); if (!s) return; const o = b.dataset.o; s.log.push({ t: Date.now(), k: o, txt: o === 'rosc' ? 'Восстановление спонтанного кровообращения' : 'Реанимационные мероприятия прекращены' }); s.end = Date.now(); s.out = o; const st = cprStat(s); (P().events ||= []).push({ id: uid(), d: P().day, cat: 'cpr', t: `СЛР ${mmss(s.end - s.t0)}, разрядов ${st.sh}, адреналин ${st.adr} мг — ${o === 'rosc' ? 'ВСК' : 'прекращена'}` }); save(); cprWake(false); cprMetro(false); render(true); };
+A.cprEnd = b => { const s = cprS(); if (!s) return; const o = b.dataset.o; s.log.push({ t: Date.now(), k: o, txt: o === 'rosc' ? 'Восстановление спонтанного кровообращения' : 'Реанимационные мероприятия прекращены' }); s.end = Date.now(); s.out = o; (P().events ||= []).push({ id: uid(), d: P().day, cat: 'cpr', t: `СЛР ${mmss(s.end - s.t0)} — ${o === 'rosc' ? 'ВСК' : 'прекращена'}` }); save(); cprWake(false); cprMetro(false); render(true); };
 A.cprCopy = b => { const L = P().cpr || []; const s = L.find(x => x.id === b.dataset.id) || L[L.length - 1]; if (!s) return; navigator.clipboard.writeText(cprText(s)).then(() => toast('Протокол скопирован'), () => toast('Не удалось скопировать')); };
 A.cprDel = b => dlg('<p>Стереть этот протокол СЛР?</p>', [{ t: 'Отмена', cls: 'ghost' }, { t: 'Стереть', cls: 'danger', f: () => { const p = P(); p.cpr = (p.cpr || []).filter(x => x.id !== b.dataset.id); save(); render(true); } }]);
 A.cprMet = () => cprMetro(!cprMetro.on);
@@ -78,7 +129,7 @@ reg({
     if (!s) return `<section class="card cprgo"><button type="button" class="btn cprstart" data-a="cprStart">▶ Начать СЛР</button><p class="mini">Запустит часы, 2-минутные циклы со звуком и вибрацией, таймер адреналина и журнал. Экран не будет гаснуть.</p></section>` + `<div id="out"></div>`;
     const st = cprStat(s);
     return `<section class="card cprbox"><div class="cprtop"><div><small>от начала</small><b id="cprT">${mmss(Date.now() - s.t0)}</b></div><div id="cprCyc"><small>до проверки ритма</small><b id="cprC">2:00</b></div><div id="cprAdrBox"><small>после адреналина</small><b id="cprA">—</b></div></div>` +
-      `<div class="cprcnt"><span>Ритм: <b>${st.rh ? CPR_RH[st.rh] : '—'}</b></span><span>Разрядов: <b>${st.sh}</b></span><span>Адреналин: <b>${st.adr} мг</b></span>${st.am ? `<span>Амиодарон: <b>${st.am === 1 ? 300 : 450} мг</b></span>` : ''}${st.li ? `<span>Лидокаин: <b>${st.li === 1 ? 100 : 150} мг</b></span>` : ''}</div>` +
+      `<div class="cprcnt"><span>Ритм: <b>${st.rh ? CPR_RH[st.rh] : '—'}</b></span><span>Разрядов: <b>${st.sh}</b></span><span>Адреналин: <b>${cprDoseSummary(s,'adr')}</b></span>${st.am ? `<span>Амиодарон: <b>${cprDoseSummary(s,'amio')}</b></span>` : ''}${st.li ? `<span>Лидокаин: <b>${cprDoseSummary(s,'lido')}</b></span>` : ''}</div>` +
       `<ul class="cprnext" id="cprNext">${cprNext(s).map(x => `<li>${x}</li>`).join('')}</ul></section>` +
       sec('Проверка ритма (каждые 2 мин, пауза ≤ 5 с, смена компрессора)', `<div class="cprbtns">${Object.entries(CPR_RH).map(([k, t]) => `<button type="button" class="btn ${st.rh === k ? 'pri' : ''}" data-a="cprRh" data-k="${k}">${t}</button>`).join('')}</div>`) +
       sec('Действия', `<div class="cprbtns cprbig"><button type="button" class="btn shock" data-a="cprShock">⚡ Разряд</button><button type="button" class="btn adr" data-a="cprAdr">Адреналин 1 мг</button><button type="button" class="btn" data-a="cprAmio">Амиодарон ${st.am ? 150 : 300} мг</button><button type="button" class="btn" data-a="cprLido">Лидокаин ${st.li ? 50 : 100} мг</button></div>` +
@@ -90,16 +141,18 @@ reg({
   out() {
     const s = cprS(); const L = (P().cpr || []).slice().reverse(); let h = '';
     if (s) {
-      const m = (Date.now() - s.t0) / 60000; const st = cprStat(s); const et = s.log.filter(x => x.k === 'et').slice(-1)[0];
+      const m = (Date.now() - s.t0) / 60000; const st = cprStat(s); const et = s.log.filter(x => x.k === 'et' && !x.void).slice(-1)[0];
       if (st.rh === 'vf' && st.sh >= 3 && m < 12) h += call(`${kr('ca')}Рефрактерная ФЖ/ЖТ: решение об ЭК-СЛР — не позднее 10 мин реанимации или после 3 безуспешных циклов (при программе ЭКМО и обратимой причине).`, 'warn');
       if (et && isN(et.v)) h += call(`${kr('ca')}EtCO₂ ${fmt(et.v)}: < 10 мм рт. ст. связано с плохим прогнозом, > 20 — с лучшей выживаемостью; резкий рост (обычно > 25) — признак ВСК. Не использовать как единственный критерий прекращения.`, et.v < 10 ? 'warn' : 'info');
       if (m >= 30) h += call(`${kr('ca')}30 мин квалифицированной СЛР без устойчивого восстановления кровообращения — основание прекратить реанимацию, кроме: общей гипотермии, повторяющейся ФЖ/ЖТ без пульса, ЭК-СЛР (Постановление Правительства РФ № 950).`, 'warn');
-      h += sec('Журнал', `<div class="cprlog">${s.log.slice().reverse().map(x => `<div><b>${mmss(x.t - s.t0)}</b><small>${clk(x.t)}</small><span>${esc(x.txt)}</span></div>`).join('')}</div>`);
+      h += sec('Журнал',cprJournal(s));
     }
     const lastE = L.find(x => x.end); if (!s && lastE && lastE.out === 'rosc' && Date.now() - lastE.end < 48 * 3600e3) h += sec('После восстановления кровообращения', steps([
       `${kr('ca')}Алгоритм ABCDE.`, `${kr('ca')}SpO₂ 94–98%, нормокапния (PaCO₂ 35–45 мм рт. ст.) — избегать гипероксии и гипокапнии.`, `${kr('ca')}ЭКГ в 12 отведениях; выявлять и устранять причину остановки (коронарная — ангиография).`, `${kr('ca')}Целевое управление температурой тела.`, 'Перейти: <a href="#abg">КОС</a>, <a href="#mv">ИВЛ</a>, <a href="#vaso">вазопрессоры</a>, <a href="#k">калий</a>.']));
     const done = L.filter(x => x.end);
-    if (done.length) h += sec('Протоколы', done.map(x => { const st = cprStat(x); return `<div class="res"><span class="rl">${dRu(isoL(x.t0))}, ${clk(x.t0)} · ${mmss(x.end - x.t0)}<small>${x.out === 'rosc' ? 'ВСК' : 'прекращена'} · разрядов ${st.sh} · адреналин ${st.adr} мг</small></span><span class="rv"><button type="button" class="chip" data-a="cprCopy" data-id="${x.id}">Копировать</button><button type="button" class="chip del" data-a="cprDel" data-id="${x.id}" aria-label="Стереть">×</button></span></div>`; }).join('') + `<p class="mini">Протокол попадает в «События», Excel-карту (лист «СЛР») и «Дневник за сутки».</p>`);
+    if (done.length) h += sec('Протоколы', done.map(x => { const st = cprStat(x); return `<div class="res"><span class="rl">${dRu(isoL(x.t0))}, ${clk(x.t0)} · ${mmss(x.end - x.t0)}<small>${x.out === 'rosc' ? 'ВСК' : 'прекращена'} · разрядов ${st.sh} · адреналин ${cprDoseSummary(x,'adr')}</small></span><span class="rv"><button type="button" class="chip" data-a="cprCopy" data-id="${x.id}">Копировать</button><button type="button" class="chip del" data-a="cprDel" data-id="${x.id}" aria-label="Стереть">×</button></span></div>`; }).join('') + `<p class="mini">Протокол попадает в «События», Excel-карту (лист «СЛР») и «Дневник за сутки».</p>`);
+    if (done.length) h += sec('Записи завершённых протоколов',done.map(x=>det(`СЛР · ${dRu(isoL(x.t0))} ${clk(x.t0)}`,cprJournal(x))).join(''));
+    h += '<p class="mini"><a href="'+CPR_GUIDELINE+'" target="_blank" rel="noopener noreferrer">Остановка сердца (взрослые пациенты) · ФАР и соавт., 2025</a></p>';
     if (!s) h += sec('Алгоритм кратко', steps([
       `${kr('ca')}Компрессии 100–120/мин, глубина 5–6 см, 30:2, минимум пауз; смена компрессора и проверка ритма каждые 2 мин, пауза ≤ 5 с.`,
       `${kr('ca')}ФЖ / ЖТ без пульса — немедленный разряд; адреналин после 3-го разряда, далее каждые 3–5 мин; амиодарон 300 мг после 3-го и 150 мг после 5-го разряда (или лидокаин 100 и 50 мг). Рефрактерная ФЖ — смена положения электродов или двойная последовательная дефибрилляция.`,
@@ -117,7 +170,7 @@ document.addEventListener('change', e => { if (e.target.dataset && e.target.data
 // Excel: лист «СЛР»; дневник
 {
   const x0 = extraSheets;
-  extraSheets = function () { const r = x0(); const L = P().cpr || []; if (L.length) { const s = [{ c: ['Начало', 'Время от начала', 'Часы', 'Событие'], s: 1 }]; for (const c of L) for (const x of c.log) s.push({ c: [`${new Date(c.t0).toLocaleDateString('ru-RU')} ${clk(c.t0)}`, mmss(x.t - c.t0), clk(x.t), x.txt] }); r.push(['СЛР', s, [16, 12, 8, 50]]); } return r; };
+  extraSheets = function () { const r = x0(); const L = P().cpr || []; if (L.length) { const s = [{ c: ['Начало', 'Время от начала', 'Часы', 'Событие', 'Фактическая доза, мг', 'История правок'], s: 1 }]; for (const c of L) for (const x of c.log) s.push({ c: [`${new Date(c.t0).toLocaleDateString('ru-RU')} ${clk(c.t0)}`, mmss(x.t - c.t0), clk(x.t), cprEventText(x), x.void ? '' : cprDose(x) ?? '', (x.corrections || []).map(v=>apacheDateTime(v.at)+' '+v.from+' → '+v.to+' '+v.reason).join(' · ')] }); r.push(['СЛР', s, [16, 12, 8, 50, 23, 55]]); } return r; };
   const d0 = diaryText;
   diaryText = function (...a) { let t = d0(...a); const day = P().day; const L = (P().cpr || []).filter(c => isoL(c.t0) === day); for (const c of L) t += '\n' + cprText(c).split('\n')[0]; return t; };
 }
@@ -125,5 +178,5 @@ document.addEventListener('change', e => { if (e.target.dataset && e.target.data
 // главная: красная кнопка СЛР сверху
 {
   const hv = MI.home.view;
-  MI.home.view = function () { const h = hv.call(this); const s = cprS(); const b = `<a class="cprhome${s ? ' live' : ''}" href="#cpr">${s ? '● СЛР идёт · ' + mmss(Date.now() - s.t0) : '▶ СЛР: таймер и журнал'}</a>`; const i = h.indexOf('<section class="grp'); return i >= 0 ? h.slice(0, i) + b + h.slice(i) : b + h; };
+  MI.home.view = function () { const h = hv.call(this); const s = cprS(); const b = `<a class="cprhome${s ? ' live' : ''}" href="#cpr">${s ? '● СЛР идёт · ' + mmss(Date.now() - s.t0) : '▶ СЛР: таймер и журнал'}</a>`; const i = h.indexOf('<div class="hsrch'); return i >= 0 ? h.slice(0, i) + b + h.slice(i) : b + h; };
 }

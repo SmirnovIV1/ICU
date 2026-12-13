@@ -10,7 +10,7 @@ const LAYOUT = [
   ['Почки и ЗПТ', ['kidney', 'crrt']],
   ['Электролиты и КОС', ['k', 'na', 'ca', 'mg', 'phos', 'cl', 'abg']],
   ['Диабет и глюкоза', ['gluc', 'dka']],
-  ['Кровь и гемостаз', ['trf', 'anem', 'coag', 'plt', 'pph', 'limb']],
+  ['Кровь и гемостаз', ['trf', 'mtp', 'anem', 'coag', 'plt', 'pph', 'limb']],
   ['Неврология и седация', ['sed', 'tbi']],
   ['Питание', ['nutr', 'refeed']],
   ['Антибиотики', ['abx_emp', 'abx_dose', 'abx_cult', 'abx_tdm']],
@@ -44,6 +44,8 @@ const NAV = []; let navBack = false;
     const id = MI[v] ? v : 'home';
     if (id !== view && !navBack) { NAV.push(view); if (NAV.length > 30) NAV.shift(); if (id !== 'home' && id !== 'quick' && MI[id] && MI[id].g) { (S.set.vis ||= {})[id] = (S.set.vis[id] || 0) + 1; save(); } }
     navBack = false;
+    if(id==='home' && view!=='home')toolTab='';
+    if(id!=='home' && id!==view) rememberTool(findPending?.id===id ? findPending.tool : currentTool(id));
     g0(v);
   };
 }
@@ -73,20 +75,12 @@ const REL = {
     r0(keep);
     const main = $('#main'); if (!main) return;
     const b = main.querySelector('.mh a.back'); if (b) { b.setAttribute('href', '#home'); b.dataset.a = 'back'; b.setAttribute('aria-label', 'Назад'); }
+    const heading=main.querySelector('.mh');
+    if(heading)heading.insertAdjacentHTML('beforeend',toolStar(currentTool(view)));
     const AL = { c: 'Категория', t: 'Уточнение', ml: 'Объём, мл', mg: 'Количество, мг', rate: 'Скорость, мл/ч', d: 'Значение', ty: 'Тип устройства', cat: 'Событие', site: 'Место', dt: 'Дата', note: 'Заметка' };
     main.querySelectorAll('[data-row]:not([aria-label])').forEach(e => { const k = e.dataset.row.split('.').pop(); e.setAttribute('aria-label', AL[k] || e.placeholder || k); });
     const sb = main.querySelector('#sbar'); if (sb) sb.title = 'Перейти к результату';
     const rel = (REL[view] || []).filter(id => MI[id] && !(typeof deptHidden === 'function' && deptHidden(id)));
     if (rel.length && !main.querySelector('.rel')) main.insertAdjacentHTML('beforeend', `<nav class="rel" aria-label="Связанные разделы"><h4>Связанные разделы</h4><div class="chips">${rel.map(id => `<a class="chip" href="#${id}">${MI[id].t}</a>`).join('')}</div></nav>`);
-  };
-}
-// главная: «Часто открываете»
-{
-  const hv = MI.home.view;
-  MI.home.view = function () {
-    const v = S.set.vis || {}; const top = Object.entries(v).filter(([id]) => MI[id] && MI[id].g && !(typeof deptHidden === 'function' && deptHidden(id))).sort((a, b) => b[1] - a[1]).slice(0, 6).filter(x => x[1] >= 2);
-    const fav = top.length >= 2 ? `<section class="grp fav"><h3>Часто открываете</h3><div class="chips">${top.map(([id]) => { let s = ''; try { s = MI[id].sum ? MI[id].sum() : ''; } catch (e) { } return `<a class="chip big" href="#${id}"><b>${MI[id].t}</b>${s ? `<small>${esc(String(s).replace(/<[^>]+>/g, ''))}</small>` : ''}</a>`; }).join('')}</div></section>` : '';
-    const h = hv.call(this);
-    const i = h.indexOf('<section class="grp">'); return i >= 0 ? h.slice(0, i) + fav + h.slice(i) : h + fav;
   };
 }

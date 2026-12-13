@@ -10,15 +10,16 @@ function cardData() {
   add('Лаборатория', LABK.map(k => [lab(k), isN(n(k)) ? fmt(n(k), 2) + (F[k].u ? ' ' + F[k].u : '') : '']));
   const cc = crcl(), ce = C.ckdepi(p.age, n('cr'), p.sex);
   add('Почки', [['Клиренс креатинина (Кокрофт–Голт)', isN(cc) ? fmt(cc) + ' мл/мин' : ''], ['СКФ CKD-EPI', isN(ce) ? fmt(ce) + ' мл/мин/1,73 м²' : ''], ['Диурез', isN(uo24()) ? fmt(uo24()) + ' мл/сут' + (isN(p.weight) ? ' (' + fmt(uo24() / p.weight / 24, 2) + ' мл/кг/ч)' : '') : '']]);
-  const s2 = C.sofa2(sofa2In()), ap = ap2Pts();
-  add('Шкалы', [['ШКГ', gcsVal() ?? ''], ['RASS', get('rass') ?? ''], ['SOFA-2', Object.keys(s2).filter(k => k[0] !== '_').length ? C.sumPts(s2) : ''], ['APACHE II', Object.keys(ap).filter(k => k[0] !== '_').length > 3 ? C.sumPts(ap) : '']]);
-  const nr = nutrCalc(); if (nr) { const ng = typeof nutrGot === 'function' ? nutrGot() : null; add('Питание', [['Цель', fmt(nr.goal) + ' ккал/сут'], ['Белок, цель', nr.protTxt + ' г/сут'], ['Смесь', fmt(nr.vol) + ' мл/сут, ' + fmt(nr.rate) + ' мл/ч'], ['Получено', ng && ng.kcal ? `${fmt(ng.kcal)} ккал (${fmt(ng.kcal / nr.goal * 100)}%), белок ${fmt(ng.prot)} г` : '']]); }
+  add('Шкалы', [['ШКГ',gcsVal() ?? ''],['RASS',get('rass') ?? ''],
+    ['SOFA',scoreSummary(sofa1Points(),SOFA_SYSTEMS)],['SOFA-2',scoreSummary(C.sofa2(sofa2In()),SOFA2_SYSTEMS)],
+    ['APACHE II',scoreSummary(ap2VisiblePoints(),APACHE_ITEMS)]]);
+  const nr = nutrCalc(); if (nr) { const ng = typeof nutrGot === 'function' ? nutrGot() : null; add('Питание', [['Цель', fmt(nr.goal) + ' ккал/сут'], ['Белок, цель', nr.protTxt + ' г/сут'], ['Смесь', isN(nr.vol) ? fmt(nr.vol) + ' мл/сут, ' + fmt(nr.rate) + ' мл/ч' : ''], ['Получено', ng && ng.kcal ? `${fmt(ng.kcal)} ккал (${fmt(ng.kcal / nr.goal * 100)}%), белок ${fmt(ng.prot)} г` : '']]); }
   const bs = balSum(d), cb = cumBal();
   if (bs.in || bs.out) add('Гидробаланс', [...BAL_IN.map(([c, t]) => bs.cat['in_' + c] ? ['Введено: ' + t, fmt(bs.cat['in_' + c]) + ' мл'] : null), ...BAL_OUT.map(([c, t]) => bs.cat['out_' + c] ? ['Потери: ' + t, fmt(bs.cat['out_' + c]) + ' мл'] : null), bs.insens ? ['Неощутимые потери', fmt(bs.insens) + ' мл'] : null, ['Всего введено', fmt(bs.in) + ' мл'], ['Всего потерь', fmt(bs.out) + ' мл'], ['Баланс за сутки', sgn(bs.bal) + ' мл'], ['Кумулятивный баланс', sgn(cb.cum) + ' мл' + (isN(p.weight) ? ' (' + sgn(cb.cum / p.weight / 10, 1) + '% массы)' : '')]]);
   const w = p.weight;
   add('Вазоактивные препараты', (d.inf || []).map(x => DRUGS[x.d] && isN(x.rate) && isN(w) ? [DRUGS[x.d].t, fmt(doseFor(x.d, x.rate, conc(x.d, x.mg, x.ml, x.salt), w), 3) + ' ' + doseU(x.d) + ' (' + fmt(x.rate, 1) + ' мл/ч; ' + fmt(x.mg, 2) + (DRUGS[x.d].U ? ' ЕД' : ' мг') + '/' + fmt(x.ml) + ' мл)'] : null));
-  const sr = supRisk();
-  add('Профилактика', [['ВТЭО', (get('pp_vm') === 'pad' ? 'Падуя ' + paduaScore() : 'Каприни ' + caprScore()) + ' баллов'], ['Стресс-язвы', sr.length ? 'показана: ' + sr.join(', ') : 'факторов риска не отмечено']]);
+  const sr = supRisk(), risk = supEval();
+  add('Профилактика', [['ВТЭО', vteSummary()], ['Стресс-язвы', sr.length ? 'показана: ' + sr.join(', ') : risk.review ? 'уточнить факторы риска' : risk.why]]);
   add('Катетеры', p.lines.filter(l => !l.out).map(l => [(LINES[l.ty] || {}).t + (l.site ? ' (' + l.site + ')' : ''), 'с ' + dRu(l.dt) + ', сут ' + (dDiff(l.dt, p.day) + 1) + (lineWarn(l).length ? ' — ' + lineWarn(l)[0] : '')]));
   if (p.hand && (p.hand.d || p.hand.note)) add('Принят в ведение', [['Дата', dRu(p.hand.d)], ['Кумулятивный баланс на эту дату', isN(p.hand.bal0) ? sgn(p.hand.bal0) + ' мл' : ''], ['Известно при передаче', p.hand.note || '']]);
   add('События', (p.events || []).slice().sort((a, b) => a.d < b.d ? -1 : 1).map(e => [dRu(e.d), (EVT[e.cat] || '') + (e.t ? ': ' + e.t : '')]));
@@ -30,12 +31,13 @@ reg({
   id: 'card', g: 'Катетеры и карта', t: 'Карта пациента и экспорт', s: 'Excel, PDF, перенос данных',
   view() {
     return `<div class="daynav"><button type="button" class="btn sm" data-a="dayPrev">← ${dShort(dAdd(P().day, -1))}</button><b>${dRu(P().day)}</b><button type="button" class="btn sm" data-a="dayNext">${dShort(dAdd(P().day, 1))} →</button></div>` +
-      `<div class="row wrap"><button type="button" class="btn" data-a="xlsx">Excel (.xlsx)</button><button type="button" class="btn" data-a="pdf">PDF / печать</button><button type="button" class="btn ghost" data-a="copyCard">Скопировать текстом</button></div>` +
+      `<div class="row wrap"><button type="button" class="btn" data-a="xlsx">Excel (.xlsx)</button><button type="button" class="btn" data-a="duplexFile">Скачать PDF</button><button type="button" class="btn" data-a="pdf">Печать с оборотом</button><button type="button" class="btn ghost" data-a="copyCard">Скопировать текстом</button></div>` +
+      '<p class="mini">А4 · двусторонняя печать по длинному краю. Первая страница — карта, вторая — назначения. Если данных много, проверьте продолжение.</p>' +
       sec('Заметки за сутки', `<label class="fld w"><span class="fi"><textarea data-k="note" data-t="s" rows="3" placeholder="Динамика, назначения, планы">${esc(get('note') || '')}</textarea></span></label>`) +
       `<div id="out"></div>` +
       sec('Перенос и резервная копия', `<p class="mini">Все карты хранятся только на этом устройстве.</p><div class="row wrap"><button type="button" class="btn ghost" data-a="backup">Сохранить копию (.json)</button><a class="btn ghost" href="#sync">Загрузить с другого устройства</a></div>`);
   },
-  out() { return cardHTML(); }
+  out() { return reversePreview()+cardHTML(); }
 });
 function cardHTML() {
   return `<div class="sheet">` + cardData().map(s => `<section class="cs"><h4>${s.t}</h4><table class="tb kv">${s.rows.map(r => `<tr><td>${esc(r[0])}</td><td>${esc(String(r[1]))}</td></tr>`).join('')}</table></section>`).join('') + `</div>`;
@@ -60,9 +62,9 @@ function zip(files) {
   return new Blob([...parts, ...cen, new Uint8Array(end.buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 const xe = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '');
-function sheetXml(rows, widths) {
+function sheetXml(rows, widths, hourly=false) {
   const col = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = (i - m - 1) / 26; } return s; };
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((r, ri) => `<row r="${ri + 1}">${(r.c || r).map((v, ci) => { const ref = col(ci) + (ri + 1); const st = r.s ? ` s="${r.s}"` : ''; if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}"${st}><v>${v}</v></c>`; if (v === '' || v == null) return ''; return `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${xe(v)}</t></is></c>`; }).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${hourly?'<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>':''}<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows.map((r, ri) => `<row r="${ri + 1}">${(r.c || r).map((v, ci) => { const ref = col(ci) + (ri + 1); const st = r.s ? ` s="${r.s}"` : hourly?' s="3"':''; if (typeof v === 'number' && isFinite(v)) return `<c r="${ref}"${st}><v>${v}</v></c>`; if (v === '' || v == null) return ''; return `<c r="${ref}" t="inlineStr"${st}><is><t xml:space="preserve">${xe(v)}</t></is></c>`; }).join('')}</row>`).join('')}</sheetData>${hourly?'<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>':''}</worksheet>`;
 }
 function buildXlsx() {
   const p = P();
@@ -74,21 +76,22 @@ function buildXlsx() {
   for (const r of cb.rows) { const bs = balSum(p.days[r.d]); s2.push([dRu(r.d), ...BAL_IN.map(x => bs.cat['in_' + x[0]] || 0), bs.in, ...BAL_OUT.map(x => bs.cat['out_' + x[0]] || 0), bs.insens || 0, bs.out, bs.bal, r.cum]); }
   const days = Object.keys(p.days).sort();
   const s3 = [{ c: ['Показатель', 'Ед.', ...days.map(dRu)], s: 1 }];
-  for (const k of [...VITK, ...LABK]) { const vals = days.map(dd => { const v = p.days[dd].f[k]; return isN(v) ? v : ''; }); if (vals.some(v => v !== '')) s3.push([lab(k), k === 'cvp' ? '' : F[k].u, ...vals]); }
+  for (const k of [...VITK, ...LABK]) { const vals = days.map(dd => { const raw = p.days[dd].f[k]; const v = k === 'fio2' ? fio2Percent(raw) : raw; return isN(v) ? v : ''; }); if (vals.some(v => v !== '')) s3.push([lab(k), k === 'cvp' ? '' : F[k].u, ...vals]); }
   const s4 = [{ c: ['Устройство', 'Доступ', 'Поставлен', 'Удалён', 'Сутки', 'Последняя проверка', 'Заметка'], s: 1 }, ...p.lines.map(l => [(LINES[l.ty] || {}).t, l.site || '', dRu(l.dt), l.out ? dRu(l.out) : '', l.dt ? dDiff(l.dt, l.out || today()) + 1 : '', dRu(l.chk), l.note || ''])];
   const s6 = [{ c: ['Дата', 'Время', 'Показатель', 'Значение', 'Ед.', 'Вазопрессоры (для АД)'], s: 1 }];
   for (const dd of days) for (const k of TRACK) for (const x of hist(k, p.days[dd])) s6.push([dRu(dd), x.t || '', lab(k), x.v, k === 'cvp' ? '' : (F[k] && F[k].u) || '', x.vp || '']);
-  const s7 = [{ c: ['Дата', 'Время', 'Режим', 'FiO₂', 'PEEP', 'ДО', 'ДО мл/кг', 'ЧД', 'PS/Pinsp', 'Pпик', 'Pплато', 'ΔP', 'Cstat', 'SpO₂', 'PaO₂', 'P/F', 'PaCO₂', 'pH', 'Индекс Тобина', 'Вазопрессоры'], s: 1 }, ...vjSorted().map(vjCalc).map(e => [dRu(e.d), e.t || '', e.mode || '', e.fio2p ?? '', e.peep ?? '', e.vt ?? '', isN(e.vtkg) ? +e.vtkg.toFixed(1) : '', e.rr ?? '', e.ps ?? '', e.ppeak ?? '', e.pplat ?? '', e.dp ?? '', isN(e.cst) ? +e.cst.toFixed(1) : '', e.spo2 ?? '', e.pao2 ?? '', isN(e.pf) ? Math.round(e.pf) : '', e.paco2 ?? '', e.ph ?? '', isN(e.rsbi) ? Math.round(e.rsbi) : '', e.vp || ''])];
+  const s7 = [{ c: ['Дата', 'Время', 'Режим', 'FiO₂, %', 'PEEP', 'ДО', 'ДО мл/кг', 'ЧД', 'PS/Pinsp', 'Pпик', 'Pплато', 'ΔP', 'Cstat', 'SpO₂', 'PaO₂', 'P/F', 'PaCO₂', 'pH', 'Индекс Тобина', 'Вазопрессоры'], s: 1 }, ...vjSorted().map(vjCalc).map(e => [dRu(e.d), e.t || '', e.mode || '', e.fio2p ?? '', e.peep ?? '', e.vt ?? '', isN(e.vtkg) ? +e.vtkg.toFixed(1) : '', e.rr ?? '', e.ps ?? '', e.ppeak ?? '', e.pplat ?? '', e.dp ?? '', isN(e.cst) ? +e.cst.toFixed(1) : '', e.spo2 ?? '', e.pao2 ?? '', isN(e.pf) ? Math.round(e.pf) : '', e.paco2 ?? '', e.ph ?? '', isN(e.rsbi) ? Math.round(e.rsbi) : '', e.vp || ''])];
   const s5 = [{ c: ['Дата', 'Событие', 'Подробности'], s: 1 }, ...(p.events || []).slice().sort((a, b) => a.d < b.d ? -1 : 1).map(e => [dRu(e.d), EVT[e.cat] || '', e.t || ''])];
   const sheets = [['Карта', s1, [38, 70]], ['Баланс по суткам', s2, [12, ...Array(BAL_IN.length + BAL_OUT.length + 5).fill(14)]], ['Динамика анализов', s3, [26, 12, ...days.map(() => 11)]], ['Катетеры', s4, [24, 18, 12, 12, 8, 16, 30]], ['События', s5, [12, 30, 50]], ['Замеры', s6, [12, 8, 26, 10, 12, 40]], ['Журнал ИВЛ', s7, [12, 7, 22, ...Array(16).fill(9), 34]]];
+  sheets.splice(1,0,shiftSheet());
   if (typeof extraSheets === 'function') sheets.push(...extraSheets());
   const files = [
     ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`],
     ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
     ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${xe(s[0])}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`],
     ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
-    ['xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDDEFEE"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
-    ...sheets.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s[1], s[2])])
+    ['xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDDEFEE"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`],
+    ...sheets.map((s, i) => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s[1], s[2],s[0]==='Лист на смену')])
   ];
   return zip(files);
 }
@@ -98,24 +101,17 @@ async function saveFile(blob, name) {
   const inFrame = window.top !== window.self;
   if (inFrame && window.claude && window.claude.use) {
     try { dlCap = dlCap || await window.claude.use('downloads'); } catch (e) { }
-    if (dlCap) { try { await dlCap.save({ filename: name, data: blob }); toast('Файл сохранён'); } catch (e) { if (e && e.code !== 'declined') toast('Не удалось сохранить файл здесь — откройте приложение в браузере'); } return; }
-    toast('В этом окне скачивание недоступно — откройте приложение по ссылке GitHub'); return;
+    if (dlCap) { try { await dlCap.save({ filename: name, data: blob }); toast('Файл сохранён'); return true; } catch (e) { if (e && e.code !== 'declined') toast('Не удалось сохранить файл здесь — откройте приложение в браузере'); } return false; }
+    toast('В этом окне скачивание недоступно — откройте приложение по ссылке GitHub'); return false;
   }
   const file = new File([blob], name, { type: blob.type });
-  if (navigator.canShare && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  if (navigator.canShare && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: name }); return true; } catch (e) { if (e.name === 'AbortError') return false; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  return true;
 }
 A.xlsx = () => saveFile(buildXlsx(), fname('xlsx'));
-A.pdf = () => {
-  if (window.top !== window.self) { // в артефакте печать запрещена — отдаём готовую к печати страницу
-    const html = `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><title>${esc(fname('pdf'))}</title><style>${PRINT_CSS}</style></head><body onload="setTimeout(()=>print(),300)"><h1>Карта пациента — ${esc(P().name)}, ${dRu(P().day)}</h1>${cardHTML()}<p class="ft">Справочник анестезиолога-реаниматолога v${APP_VER}</p></body></html>`;
-    saveFile(new Blob([html], { type: 'text/html' }), fname('html')); return;
-  }
-  $('#printArea').innerHTML = `<h1>Карта пациента — ${esc(P().name)}, ${dRu(P().day)}</h1>${cardHTML()}<p class="ft">Справочник анестезиолога-реаниматолога v${APP_VER} · ${new Date().toLocaleString('ru-RU')}</p>`;
-  window.print();
-};
-const PRINT_CSS = `body{font:11pt/1.35 -apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:#000;margin:14mm}h1{font-size:15pt;margin:0 0 8pt}.sheet{columns:2;column-gap:10mm}.cs{break-inside:avoid;margin:0 0 8pt}h4{font-size:11pt;margin:0 0 3pt;border-bottom:1px solid #000}table{border-collapse:collapse;width:100%}td{padding:1.5pt 3pt;vertical-align:top;border-bottom:.5pt solid #ccc}td:first-child{color:#333;width:48%}.ft{font-size:8pt;color:#555;margin-top:10pt}`;
-A.copyCard = async () => { try { await navigator.clipboard.writeText(cardText()); toast('Скопировано'); } catch (e) { dlg(`<p>Скопируйте вручную:</p><textarea class="ta" rows="10">${esc(cardText())}</textarea>`, [{ t: 'Закрыть' }]); } };
+A.pdf = () => printDuplex();
+A.copyCard = async () => { const text = cardText(); try { await navigator.clipboard.writeText(text); toast('Скопировано'); } catch (e) { dlg(`<p>Скопируйте вручную:</p><textarea class="ta" rows="10">${esc(text)}</textarea>`, [{ t: 'Закрыть' }]); } };
 /* ---------- список пациентов ---------- */
 reg({
   id: 'list', g: '', t: 'Пациенты', d: 'Каждая карта хранит все сутки: из них складывается кумулятивный баланс и динамика анализов.',
@@ -132,7 +128,7 @@ reg({
   id: 'about', g: '', t: 'О справочнике',
   view() {
     return sec('', `<p>Версия ${APP_VER}. Карманный справочник анестезиолога-реаниматолога: расчёты по данным пациента, шкалы, подсказки по коррекции. Работает без интернета после установки на экран «Домой».</p><p><b>Как пользоваться.</b> Данные пациента (пол, возраст, рост, масса) вводятся один раз. Анализы и показатели вводятся за выбранные сутки (стрелки в шапке) и сами подставляются во все разделы: креатинин из «Почек» попадёт в SOFA и в дозы профилактики ВТЭО, дозы из «Вазопрессоров» — в SOFA-2.</p><p><b>Кумулятивный баланс</b> считается по всем суткам одной карты пациента. Для переноса на другое устройство — «Карта → Сохранить копию».</p><p><b>Важно.</b> Справочник не ставит диагноз и не назначает лечение. Дозы и пороги — ориентиры из рекомендаций; сверяйте с инструкцией, клиническими рекомендациями и протоколом отделения.</p>`) +
-      sec('Как отмечены источники', `<p><span class="bdg ru">КР РФ</span> — положение взято из российских клинических рекомендаций (Минздрав, ФАР, НАСКИ). <span class="bdg ra">Алгоритмы СД</span> — «Алгоритмы специализированной медицинской помощи больным СД» (12-й вып., 2025): отражают ключевые позиции КР по диабету, но юридически приоритетны сами КР. <span class="bdg no">нет в КР РФ</span> — в российских рекомендациях этого нет или не найдено; тогда указан международный источник. В конце каждого раздела — блок «Основание».</p><p class="mini">Приказ Минздрава № 1134н (действует до 31.12.2026) и заменяющий его № 730н (с 01.01.2027) регулируют обследование реципиента и пробы на совместимость, но порогов для трансфузии не содержат.</p>`) +
+      sec('Как отмечены источники', `<p><span class="bdg ru">КР РФ</span> — положение взято из российских клинических рекомендаций (Минздрав, ФАР, НАСКИ). <span class="bdg ra">Алгоритмы СД</span> — «Алгоритмы специализированной медицинской помощи больным СД» (12-й вып., 2025): отражают ключевые позиции КР по диабету, но юридически приоритетны сами КР. <span class="bdg no">Иной источник</span> — другой документ, публикация или расчёт приложения. «МР РФ» — методические рекомендации.</p><p class="mini">Приказ Минздрава № 1134н (действует до 31.12.2026) и заменяющий его № 730н (с 01.01.2027) регулируют обследование реципиента и пробы на совместимость, но порогов для трансфузии не содержат.</p>`) +
       sec('Российские рекомендации, на которые опирается справочник', `<ul class="src-list">${Object.values(RU).map(t => `<li>${t}</li>`).join('')}</ul>`) +
       sec('Международные источники (где российских нет)', `<ul class="src-list"><li>SOFA-2: Ranzani и др., JAMA 2025</li><li>APACHE II: Knaus и др., 1985; qSOFA: Seymour и др., 2016</li><li>KDIGO AKI 2012; CKD-EPI 2021</li><li>ESPEN ICU 2019/2023; ASPEN/SCCM; NICE CG32</li><li>Гипонатриемия: европейские рекомендации 2014; гиперкалиемия: UK Kidney Association 2023</li><li>BICAR-ICU, Lancet 2018</li><li>AABB/ICTMG: тромбоциты 2025; AABB: эритроциты 2023; TRAIN, MINT</li><li>SCCM/ASHP: стресс-язвы 2024; SSC 2021</li><li>CDC: внутрисосудистые катетеры; ESAIC/ASRA: нейроаксиальная анестезия</li></ul>`);
   }

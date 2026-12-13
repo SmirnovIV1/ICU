@@ -107,7 +107,8 @@ function nutrGot(iso = P().day) {
     else if (/пропофол/i.test(x.t || '')) propMl += x.ml;
   }
   const vMan = d.f.n_vol; const enMan = isN(vMan); if (enMan) en = vMan;
-  if (en > 0) r.parts.push({ t: 'Смесь в зонд', ml: en, kcal: en * den, prot: en * pd / 100, note: `${fmt(den, 2)} ккал/мл, белок ${fmt(pd, 1)} г/100 мл${enMan ? ' · объём введён вручную' : ''}`, food: 1, kind: 'en' });
+  if (en > 0 && (!(den > 0) || pd < 0)) r.unk.push('Смесь в зонд: уточните энергетическую плотность и количество белка');
+  if (en > 0 && den > 0 && pd >= 0) r.parts.push({ t: 'Смесь в зонд', ml: en, kcal: en * den, prot: en * pd / 100, note: `${fmt(den, 2)} ккал/мл, белок ${fmt(pd, 1)} г/100 мл${enMan ? ' · объём введён вручную' : ''}`, food: 1, kind: 'en' });
   for (const [nm, o] of Object.entries(prod)) r.parts.push({ t: nm, ml: o.ml, kcal: o.kcal, prot: o.prot, note: { en: 'в зонд', po: 'per os', pn: 'парентерально' }[o.kind] + (myNut().some(x => x.n === nm) ? ' · свой продукт' : ' · состав по инструкции'), food: 1, kind: o.kind });
   const po = d.f.n_po_kcal; if (isN(po) && po > 0) r.parts.push({ t: 'Per os (еда)', kcal: po, prot: d.f.n_po_prot || 0, note: 'оценка вручную', food: 1, kind: 'po' });
   const legacy = (d.f.n_g5 || 0) * 0.05 + (d.f.n_g10 || 0) * 0.1 + (d.f.n_g40 || 0) * 0.4;
@@ -125,48 +126,143 @@ function nutrGot(iso = P().day) {
 function feedStart() { const p = P(); const from = p.admit || Object.keys(p.days).sort()[0]; for (const iso of Object.keys(p.days).filter(x => !from || x >= from).sort()) if (nutrGot(iso).feed > 0) return iso; return null; }
 
 /* ---------- рефидинг: риск по NICE CG32, признаки по ASPEN 2020 и Doig 2015 ---------- */
-function dayVals(k, iso) { const d = P().days[iso]; return d ? hist(k, d).map(x => x.v).filter(isN) : []; }
-function preFeed(k, st) { const p = P(); const lim = st || p.day; const ks = Object.keys(p.days).filter(x => x <= lim).sort(); let v = null; for (const iso of ks) { const a = dayVals(k, iso); if (a.length) v = iso === st ? a[0] : a[a.length - 1]; if (iso === st) break; } return v; }
-function preMin(k, st) { const p = P(); const lim = st || p.day; const a = Object.keys(p.days).filter(x => x <= lim).flatMap(iso => iso === st ? dayVals(k, iso).slice(0, 1) : dayVals(k, iso)); return a.length ? Math.min(...a) : null; }
-const RFDRUG = /инсулин|фуросемид|торасемид|гидрохлортиазид|индапамид|спиронолактон|омепразол|эзомепразол|пантопразол|фамотидин|антацид|алмагел|фосфалюгель/i;
+const RF_NICE = ['https://www.nice.org.uk/guidance/cg32/chapter/recommendations#what-to-give-in-hospital-and-the-community', 'NICE CG32 · критерии высокого риска'];
+const RF_ASPEN = ['https://pubmed.ncbi.nlm.nih.gov/32115791/', 'ASPEN, 2020 · изменения электролитов в первые 5 суток'];
+const RF_DOIG = ['https://pubmed.ncbi.nlm.nih.gov/26597128/', 'Doig и соавт. · исследование в ОРИТ, 2015'];
+const RF_DRUG = /инсулин|фуросемид|торасемид|гидрохлортиазид|индапамид|спиронолактон|антацид|алмагел|фосфалюгель/i;
+const RF_ELECTROLYTES = [['phos','Фосфор'], ['k','K⁺'], ['mg','Mg²⁺']];
 function refeedRisk() {
-  const p = P(); const b = bmiNow(); const wl = n('n_wl'), ne = n('n_noeat'); const st = feedStart();
-  const lo = { k: preMin('k', st), phos: preMin('phos', st), mg: preMin('mg', st) };
-  const lowE = [['K⁺', lo.k, 3.5], ['фосфор', lo.phos, 0.8], ['Mg²⁺', lo.mg, 0.7]].filter(([, v, t]) => isN(v) && v < t);
-  const drugM = sTry(() => medsActive().filter(m => RFDRUG.test(m.name || '')).map(m => m.name)) || [];
-  const drug = on('fl_rfdrug') || fl('chemo') || drugM.length > 0;
+  const bmi = bmiNow(), b = bmi > 0 ? bmi : null, wl = n('n_wl'), days = n('n_noeat');
+  const low = binaryAssessment('rf_low');
+  const historyFound = fl('alcohol') || on('fl_rfdrug') || fl('chemo') ||
+    !!sTry(() => medsActive().some(m => RF_DRUG.test(m.name || '')));
+  const history = historyFound ? true : binaryAssessment('rf_history');
+  const criterion = (value, check) => isN(value) && value >= 0 ? check(value) : null;
   const items = [
-    { t: `ИМТ < 16${isN(b) ? ` (сейчас ${fmt(b, 1)})` : ''}`, ok: isN(b) && b < 16, M: 1 },
-    { t: 'Потеря массы > 15% за 3–6 мес', ok: isN(wl) && wl > 15, M: 1 },
-    { t: 'Почти без питания > 10 сут', ok: isN(ne) && ne > 10, M: 1 },
-    { t: 'Низкие K⁺, фосфор или Mg²⁺ до начала питания' + (lowE.length ? ` (${lowE.map(([t, v]) => t + ' ' + fmt(v, 2)).join(', ')})` : ''), ok: lowE.length > 0, M: 1 },
-    { t: 'ИМТ < 18,5', ok: isN(b) && b >= 16 && b < 18.5, M: 0 },
-    { t: 'Потеря массы > 10% за 3–6 мес', ok: isN(wl) && wl > 10 && wl <= 15, M: 0 },
-    { t: 'Почти без питания > 5 сут', ok: isN(ne) && ne > 5 && ne <= 10, M: 0 },
-    { t: 'Алкоголь или препараты: инсулин, химиотерапия, антациды, диуретики' + (drugM.length ? ` (${drugM.slice(0, 3).join(', ')})` : ''), ok: fl('alcohol') || drug, M: 0 },
+    {t:'ИМТ < 16', ok:criterion(b,x => x < 16), M:1},
+    {t:'Потеря массы > 15% за 3–6 месяцев', ok:criterion(wl,x => x > 15), M:1},
+    {t:'Почти без питания > 10 суток', ok:criterion(days,x => x > 10), M:1},
+    {t:'Низкие K⁺, фосфор или Mg²⁺ до начала питания', ok:low, M:1},
+    {t:'ИМТ < 18,5', ok:criterion(b,x => x < 18.5), M:0},
+    {t:'Потеря массы > 10% за 3–6 месяцев', ok:criterion(wl,x => x > 10), M:0},
+    {t:'Почти без питания > 5 суток', ok:criterion(days,x => x > 5), M:0},
+    {t:'Алкоголь или инсулин, химиотерапия, антациды, диуретики', ok:history, M:0}
   ];
-  const maj = items.filter(x => x.M && x.ok).length, min = items.filter(x => !x.M && x.ok).length;
+  const maj = items.filter(x => x.M && x.ok === true).length, min = items.filter(x => !x.M && x.ok === true).length;
   const doc = on('fl_rfdoc') || on('n_refeed') || fl('cachexia');
   const high = maj >= 1 || min >= 2 || doc;
-  const extreme = (isN(b) && b < 14) || (isN(ne) && ne > 15);
-  const known = isN(b) || isN(wl) || isN(ne) || lowE.length || fl('alcohol') || drug || doc;
-  return { items, maj, min, doc, high, extreme, st, known };
+  const extreme = (isN(b) && b > 0 && b < 14) || (isN(days) && days > 15);
+  return {items, maj, min, doc, high, extreme, st:feedStart(), known:items.every(x => x.ok !== null)};
 }
-// после начала питания: снижение P, K, Mg (ASPEN 2020) и рефидинг-гипофосфатемия (Doig 2015)
+
 function refeedDx() {
-  const st = feedStart(); if (!st) return null; const out = { st, drops: [], rh: null };
-  for (const [k, t] of [['phos', 'Фосфор'], ['k', 'K⁺'], ['mg', 'Mg²⁺']]) {
-    const base = preFeed(k, st); if (!isN(base)) continue;
-    const after = []; for (let i = 0; i <= 5; i++) { const iso = dAdd(st, i); const a = dayVals(k, iso); (i === 0 ? a.slice(1) : a).forEach(v => after.push({ v, i, iso })); }
-    if (!after.length) continue;
-    const mn = after.reduce((a, b) => b.v < a.v ? b : a); const pct = (base - mn.v) / base * 100;
-    if (pct >= 10) out.drops.push({ k, t, base, min: mn.v, pct, iso: mn.iso, g: pct > 30 ? 'тяжёлый' : pct > 20 ? 'умеренный' : 'лёгкий' });
-    if (k === 'phos') { const w72 = after.filter(x => x.i <= 3); if (w72.length) { const m2 = w72.reduce((a, b) => b.v < a.v ? b : a); if (m2.v < 0.65 && base - m2.v > 0.16) out.rh = { base, min: m2.v, iso: m2.iso }; } }
+  const st = get('rf_startDate'), tm = get('rf_startTime');
+  const start = st && tm ? tAt(st, tm) : null;
+  if (start === null || st > P().day) return null;
+  const out = {st, tm, drops:[], series:[], rh:null};
+  const days = Object.keys(P().days).filter(iso => iso <= P().day).sort();
+  for (const [k,t] of RF_ELECTROLYTES) {
+    const points = days.flatMap(iso => hist(k, P().days[iso]).filter(x => x.t && x.v > 0)
+      .map(x => ({v:x.v, iso, tm:x.t, time:tAt(iso,x.t)}))).filter(x => x.time !== null).sort((a,b) => a.time - b.time);
+    const before = points.findLast(x => x.time < start);
+    const after = points.filter(x => x.time > start && x.time <= start + 120 * 3600000);
+    const min = after.reduce((a,b) => !a || b.v < a.v ? b : a, null);
+    if (!before || !min) { out.series.push({t,before,min}); continue; }
+    const pct = Number(((before.v - min.v) / before.v * 100).toFixed(9));
+    const item = {k,t,before,after:min,base:before.v,min:min.v,pct,iso:min.iso,
+      g:pct > 30 ? 'снижение > 30%' : pct > 20 ? 'снижение > 20–30%' : 'снижение 10–20%'};
+    out.series.push(item);
+    if (pct >= 10) out.drops.push(item);
+    if (k === 'phos') {
+      const match = after.find(x => x.time <= start + 72 * 3600000 && x.v < 0.65 && Number((before.v - x.v).toFixed(9)) > 0.16);
+      if (match) out.rh = {base:before.v,min:match.v,iso:match.iso,tm:match.tm};
+    }
   }
   return out;
 }
+function refeedDynamics(dx) {
+  if (!dx) return call('Укажите дату и время начала или возобновления питания для сравнения анализов до начала и в первые 120 ч.');
+  const render = x => {
+    if (!isN(x.pct)) return res(x.t,'—','',!x.before ? 'Нужен замер с временем до начала' : 'Нужен замер в первые 120 ч');
+    const before = `${fmt(x.base, 3)} ммоль/л (${dRu(x.before.iso)} ${x.before.tm})`;
+    const after = `${fmt(x.min, 3)} ммоль/л (${dRu(x.after.iso)} ${x.after.tm})`;
+    return res(x.t,sgn(x.pct, 2),'%',x.pct >= 10 ? x.g : 'Изменение от исходного уровня', x.pct >= 10 ? 'warn' : '') +
+      calcDetails(x.t + ' · изменение', [
+        `${before} → ${after}. Положительный процент означает снижение.`,
+        `100 × (${fmt(x.base, 3)} − ${fmt(x.min, 3)}) / ${fmt(x.base, 3)} ≈ ${sgn(x.pct, 2)}%.`,
+        'Возрастает риск и при органной дисфункции или дефиците тиамина. Интерпретация категории требует клинической оценки.'
+      ],RF_ASPEN);
+  };
+  return sec('Электролиты после начала питания',
+    res('Начало питания',dRu(dx.st) + ' ' + dx.tm) + dx.series.map(render).join('') +
+    (dx.rh ? call(`Фосфор снизился с ${fmt(dx.rh.base, 3)} до ${fmt(dx.rh.min, 3)} ммоль/л в первые 72 ч. Сопоставьте с возможным рефидингом. ${bloodSource(RF_DOIG)}`,'warn') : ''));
+}
+
+const MNUTRIC_ITEMS = {age:'Возраст',apache:'Исходный APACHE II',sofa:'Исходная SOFA (1996)',comorb:'Сопутствующие заболевания',daysPre:'Время в стационаре до ОРИТ'};
+const MNUTRIC_STATES = [['', 'Не оценено'], ['no','Нет'], ['true','Да']];
+
+function nutritionRiskSource() {
+  return '<p class="mini"><a href="https://www.mediasphera.ru/issues/anesteziologiya-i-reanimatologiya/2026/4/1020175632026041006" target="_blank" rel="noopener noreferrer">ФАР · периоперационная нутритивная поддержка, 2026, рекомендация 3</a></p>';
+}
+function mnutricLegacyPre() {
+  return get('mnPre') == null && P().days[P().admit]?.f?.n_pre === true;
+}
+function mnutricView() {
+  return sec('Нутритивный риск · mNUTRIC', '<p class="mini">Введите полные исходные баллы при поступлении в ОРИТ из <a href="#apache">APACHE II</a> и <a href="#sofa">SOFA (1996)</a>. В mNUTRIC используется исходная SOFA.</p>' +
+    grid(num('age'), num('mnApache', {l:'Исходный APACHE II',u:'балл.'}), num('mnSofa', {l:'Исходная SOFA (1996)',u:'балл.'}),
+      sel('mnComorb', MNUTRIC_STATES, {l:'Два или более сопутствующих заболевания'}),
+      sel('mnPre', MNUTRIC_STATES, {l:'В стационаре ≥ 1 суток до ОРИТ',def:mnutricLegacyPre() ? 'true' : ''})) +
+    '<p class="mini"><a href="#sc2">NRS-2002 · вкладка в «Других шкалах»</a></p>');
+}
+function mnutricResult() {
+  const age = n('age'), apache = n('mnApache'), sofa = n('mnSofa');
+  const comorb = binaryAssessment('mnComorb'), daysPre = mnutricLegacyPre() ? true : binaryAssessment('mnPre');
+  const points = C.mnutricPoints({age,apache,sofa,comorb,daysPre});
+  const {count,total,sum} = scoreCoverage(points, MNUTRIC_ITEMS);
+  return sec('Результат mNUTRIC', scoreResult('mNUTRIC', points, MNUTRIC_ITEMS, {
+    inputs:{age:`${age} лет`, apache:`${apache} балл.`, sofa:`${sofa} балл.`,
+      comorb:comorb ? '2 или более' : '0–1', daysPre:daysPre ? 'не менее суток' : 'менее суток'},
+    notes:['Возраст < 50 / 50–74 / ≥ 75 лет: 0 / 1 / 2 балла.',
+      'APACHE II < 15 / 15–19 / 20–27 / ≥ 28: 0 / 1 / 2 / 3 балла.',
+      'SOFA < 6 / 6–9 / ≥ 10: 0 / 1 / 2 балла. Ещё по 1 баллу за ≥ 2 сопутствующих заболевания и ≥ 1 суток в стационаре до ОРИТ.',
+      mnutricLegacyPre() ? 'Время до ОРИТ взято из отметки в карте за день поступления.' : ''],
+    source:['https://pubmed.ncbi.nlm.nih.gov/25698099/', 'Rahman и соавт. · валидация mNUTRIC']
+  }) + (count === total ? call(sum >= 5 ? 'Высокий нутритивный риск по mNUTRIC (5–9 баллов).' :
+    'Низкий нутритивный риск по mNUTRIC (0–4 балла).', sum >= 5 ? 'warn' : 'info') : '') + nutritionRiskSource());
+}
 
 /* ---------- раздел «Питание»: что получено ---------- */
+const NUTR_SOURCES = {
+  far: ['https://www.mediasphera.ru/issues/anesteziologiya-i-reanimatologiya/2022/5/1020175632022051006', 'ФАР · нутритивная поддержка при длительной ИВЛ, 2022'],
+  sep: ['https://cr.minzdrav.gov.ru/view-cr/898_1', 'Минздрав России · Сепсис у взрослых, раздел о нутритивной поддержке']
+};
+
+const NUTR_ESTIMATES = ['https://pmc.ncbi.nlm.nih.gov/articles/PMC7520823/', 'Methods for Estimating Energy Expenditure in Critically Ill Adults · таблица расчётных формул'];
+function nutritionComparisonDetails(r, p) {
+  const {weight, height, age, sex} = p;
+  const vals = [fmt(weight, 2),fmt(height, 2),fmt(age, 2)];
+  const female = sex === 'f';
+  const msj = `10 × ${vals[0]} + 6,25 × ${vals[1]} − 5 × ${vals[2]} ${female ? '− 161' : '+ 5'}`;
+  const harris = female ? `655,1 + 9,563 × ${vals[0]} + 1,85 × ${vals[1]} − 4,676 × ${vals[2]}` :
+    `66,47 + 13,75 × ${vals[0]} + 5,003 × ${vals[1]} − 6,755 × ${vals[2]}`;
+  if (!isN(r.cmp)) return calcDetails(r.cmpTxt,['Для расчёта нужны все исходные данные выбранной формулы.'],NUTR_ESTIMATES);
+  const base = `Масса ${vals[0]} кг, рост ${vals[1]} см, возраст ${vals[2]} лет.`;
+  const value = fmt(r.cmp, 2);
+  if (r.method === 'msj' || r.method === 'hb') return calcDetails(r.cmpTxt,[base,
+    `${r.method === 'msj' ? msj : harris} ≈ ${value} ккал/сут.`
+  ],NUTR_ESTIMATES);
+  const olderObese = age >= 60 && r.b >= 30;
+  const resting = fmt(C.mifflin(weight,height,age,sex), 3);
+  const ve = fmt(r.ve, 2), temp = fmt(r.tmax, 2);
+  return calcDetails(r.cmpTxt,[base,
+    `МОД ${ve} л/мин. Tmax ${temp} °C (${r.tmaxManual ? 'указана вручную' : 'взята из температурных замеров за сутки'}).`,
+    `Миффлин–Сан Жеор = ${msj} ≈ ${resting} ккал/сут.`,
+    olderObese ? 'Вариант 2010. Возраст ≥ 60 лет и ИМТ ≥ 30 кг/м².' : 'Вариант 2003b.',
+    `${olderObese ? `0,71 × ${resting} + 64 × ${ve} + 85 × ${temp} − 3085` :
+      `0,96 × ${resting} + 31 × ${ve} + 167 × ${temp} − 6212`} ≈ ${value} ккал/сут.`
+  ],NUTR_ESTIMATES);
+}
+
 {
   const m = MI.nutr;
   m.t = 'Питание: цель и получено'; m.s = 'калории и белок — цель и факт по балансу';
@@ -180,15 +276,15 @@ function refeedDx() {
       `<p class="mini">Настройки цели и смеси переходят на следующие сутки сами.</p>`) +
       sec('Что получает пациент', `<p class="mini">Смесь, парентеральное питание, глюкоза и пропофол считаются по записям <a href="#bal">«Гидробаланса»</a> за эти сутки — отдельно вводить не нужно.</p>` +
         grid(num('n_den', { l: 'Смесь: энергия', u: 'ккал/мл', ph: '1,0' }), num('n_pd', { l: 'Смесь: белок', u: 'г/100 мл', ph: '4' }), num('n_hrs', { l: 'Часов кормления', u: 'ч/сут', ph: '24' }), num('n_vol', { l: 'Смесь вручную', u: 'мл/сут', h: 'если не вносили в баланс' })) +
-        det('Per os, пропофол, другие источники', grid(num('n_po_kcal', { l: 'Per os, оценка', u: 'ккал' }), num('n_po_prot', { l: 'Per os, белок', u: 'г' }), num('n_prop', { l: 'Пропофол', u: 'мл/ч', ph: isN(pr) ? fmt(pr, 1) : '', h: isN(pr) ? 'авто — из «Седации»' : '≈ 1,1 ккал/мл' }), num('n_gman', { l: 'Глюкоза вне баланса', u: 'г/сут' }), ...legacy.map(k => num(k, { l: { n_g5: 'Глюкоза 5% (старое поле)', n_g10: 'Глюкоза 10% (старое поле)', n_g40: 'Глюкоза 40% (старое поле)' }[k], u: 'мл/сут' }))))) +
-      sec('Свои продукты питания', (myNut().length ? `<div class="rs">${myNut().map((x, i) => `<div class="res"><span class="rl">${esc(x.n)}<small> · ${{ en: 'в зонд', po: 'per os', pn: 'парентерально' }[x.c]}</small></span><span class="rv">${fmt(x.k)} ккал · ${fmt(x.p, 1)} г / 100 мл <button type="button" class="chip del" data-a="nutDel" data-i="${i}" aria-label="Удалить ${esc(x.n)}">×</button></span></div>`).join('')}</div>` : `<p class="mini">В списках «Гидробаланса» уже есть основные смеси и препараты ПП (Нутризон, Фрезубин, Пептамен, Нутриэн, Нутридринк, Кабивен, СМОФКабивен, Нутрифлекс, Оликлиномель, Липофундин, СМОФлипид, Аминоплазмаль, Аминовен…). Если вашего нет — добавьте.</p>`) + `<button type="button" class="chip" data-a="nutAdd">+ свой продукт питания</button>`) +
-      sec('Для сравнения: расчёт по формулам', seg('n_m', [['none', 'Не нужно'], ['msj', 'Миффлин–Сан Жеор'], ['hb', 'Харрис–Бенедикт'], ['ps', 'Penn State']], { def: 'none', w: 1 }) + (get('n_m') === 'ps' ? grid(num('n_ve', { l: 'МОД', u: 'л/мин' }), num('n_tmax', { l: 'Tmax', u: '°C' })) : '')) +
-      sec('Для mNUTRIC', `<div class="togs">${tog('n_pre', 'В стационаре ≥ 1 сут до ОРИТ')}</div>`) + `<div id="out"></div>`;
+        extraPanel('otherIntake','Per os, пропофол, другие источники','Калории, белок и глюкоза вне баланса', grid(num('n_po_kcal', { l: 'Per os, оценка', u: 'ккал' }), num('n_po_prot', { l: 'Per os, белок', u: 'г' }), num('n_prop', { l: 'Пропофол', u: 'мл/ч', ph: isN(pr) ? fmt(pr, 1) : '', h: isN(pr) ? 'авто — из «Седации»' : '≈ 1,1 ккал/мл' }), num('n_gman', { l: 'Глюкоза вне баланса', u: 'г/сут' }), ...legacy.map(k => num(k, { l: { n_g5: 'Глюкоза 5% (старое поле)', n_g10: 'Глюкоза 10% (старое поле)', n_g40: 'Глюкоза 40% (старое поле)' }[k], u: 'мл/сут' }))),['n_po_kcal','n_po_prot','n_prop','n_gman',...legacy],isN(pr))) +
+      extraPanel('myFoods','Свои продукты питания','Добавить или удалить продукт', (myNut().length ? `<div class="rs">${myNut().map((x, i) => `<div class="res"><span class="rl">${esc(x.n)}<small> · ${{ en: 'в зонд', po: 'per os', pn: 'парентерально' }[x.c]}</small></span><span class="rv">${fmt(x.k)} ккал · ${fmt(x.p, 1)} г / 100 мл <button type="button" class="chip del" data-a="nutDel" data-i="${i}" aria-label="Удалить ${esc(x.n)}">×</button></span></div>`).join('')}</div>` : `<p class="mini">В списках «Гидробаланса» уже есть основные смеси и препараты ПП (Нутризон, Фрезубин, Пептамен, Нутриэн, Нутридринк, Кабивен, СМОФКабивен, Нутрифлекс, Оликлиномель, Липофундин, СМОФлипид, Аминоплазмаль, Аминовен…). Если вашего нет — добавьте.</p>`) + `<button type="button" class="chip" data-a="nutAdd">+ свой продукт питания</button>`,[]) +
+      extraPanel('nutrCompare','Для сравнения: расчёт по формулам','Миффлин–Сан Жеор, Харрис–Бенедикт, Penn State', seg('n_m', [['none', 'Не нужно'], ['msj', 'Миффлин–Сан Жеор'], ['hb', 'Харрис–Бенедикт'], ['ps', 'Penn State']], { def: 'none', w: 1 }) + (get('n_m') === 'ps' ? grid(num('n_ve', { l: 'МОД', u: 'л/мин' }), num('n_tmax', { l: 'Tmax', u: '°C' })) : ''),[],!!get('n_m') && get('n_m')!=='none') +
+      mnutricView() + `<div id="out"></div>`;
   };
   m.out = function () {
-    const r = nutrCalc(); if (!r) return need(['sex', 'age', 'height', 'weight']);
+    const r = nutrCalc(); if (!r) return mnutricResult() + call('Для расчёта цели проверьте возраст, рост, массу, сутки ОРИТ и введённые цели на килограмм.');
     const p = P(); const g = nutrGot();
-    let h = `<div class="bigs">${big('Цель по энергии', fmt(r.goal), 'ккал/сут', r.goalTxt, '')}${big('Цель по белку', r.protTxt, 'г/сут', r.protNote)}</div>`;
+    let h = mnutricResult() + `<div class="bigs">${big('Цель по энергии', fmt(r.goal), 'ккал/сут', r.goalTxt, '')}${big('Цель по белку', r.protTxt, 'г/сут', r.protNote)}</div>`;
     // рефидинг
     const rf = refeedRisk(), dx = refeedDx();
     if (dx && dx.rh) h += call(`${nokr()}<b>Рефидинг-гипофосфатемия:</b> фосфор ${fmt(dx.rh.base, 2)} → ${fmt(dx.rh.min, 2)} ммоль/л в первые 72 ч питания. Ограничить энергию на 48 ч, затем наращивать постепенно (ESPEN). <a href="#refeed">Подробно</a> · <a href="#phos">Фосфор</a>`, 'bad');
@@ -202,11 +298,33 @@ function refeedDx() {
         (g.unk.length ? call(`Состав неизвестен, не учтено: ${g.unk.map(esc).join(', ')}. Выберите препарат из списка «Парентеральное» в балансе или добавьте его как свой продукт.`, 'warn') : '') +
         (pk > 110 ? call(`${nokr()}Получено больше цели — проверьте все источники, включая пропофол и глюкозу; перекорм в острой фазе нежелателен (ESPEN).`, 'warn') : ''));
     } else h += sec('Получено за сутки', `<p class="mini">В балансе за ${dRu(p.day)} нет питания. Добавьте смесь или ПП в <a href="#bal">«Гидробалансе»</a> (вкладки «Энтерально» и «Парентеральное») — здесь посчитается само.</p>`);
-    // сколько назначить
+    if (g.unk.length && !g.parts.length) h += call('Состав части поступлений неизвестен: ' + g.unk.map(esc).join(', ') + '.', 'warn');
+    // расчёт объёма смеси на сутки
     const pnK = g.parts.filter(x => x.kind === 'pn').reduce((a, x) => a + x.kcal, 0), pnP = g.parts.filter(x => x.kind === 'pn').reduce((a, x) => a + x.prot, 0);
-    const needK = Math.max(r.goal - g.nn - pnK, 0), vol = needK / r.den, protV = vol * r.pd / 100;
-    h += sec('Сколько назначить смеси', `<div class="rs">${g.nn ? res('Калории лекарств и глюкозы', fmt(g.nn), 'ккал', 'вычтены из цели' + (g.parts.some(x => /Пропофол/.test(x.t)) ? '. КР ФАР: при длительной седации пропофолом сократить жировую эмульсию' : '')) : ''}${pnK ? res('Уже даёт парентеральное питание', fmt(pnK), 'ккал', `белок ${fmt(pnP)} г; если ПП отменяют — пересчитайте без него`) : ''}${res('Нужно от смеси', fmt(needK), 'ккал', needK === 0 ? 'цель уже покрыта' : '')}${res('Объём смеси', fmt(vol), 'мл/сут', `${fmt(vol / r.hrs)} мл/ч за ${r.hrs} ч · смесь ${fmt(r.den, 2)} ккал/мл`)}${needK > 0 ? res('Белок из этого объёма', fmt(protV), 'г', protV + pnP < r.protLo * 0.9 ? 'меньше цели — нужен белковый модуль или смесь с большим содержанием белка' : '') : ''}</div>`);
-    if (r.cmp) h += res('Для сравнения: ' + r.cmpTxt, fmt(r.cmp), 'ккал/сут', `${nokr()}расчёт по формуле; КР ФАР рекомендует эмпирический расчёт на кг, по показаниям — непрямую калориметрию`);
+    const needK = Math.max(r.goal - g.nn - pnK, 0);
+    const vol = r.mixValid ? needK / r.den : null, protV = r.mixValid ? vol * r.pd / 100 : null;
+    if (r.mixValid) h += sec('Расчёт объёма смеси на сутки', `<div class="rs">${g.nn ? res('Калории лекарств и глюкозы', fmt(g.nn), 'ккал', 'вычтены из цели' + (g.parts.some(x => /Пропофол/.test(x.t)) ? '. КР ФАР: при длительной седации пропофолом сократить жировую эмульсию' : '')) : ''}${pnK ? res('Уже даёт парентеральное питание', fmt(pnK), 'ккал', `белок ${fmt(pnP)} г; если ПП отменяют — пересчитайте без него`) : ''}${res('Нужно от смеси', fmt(needK), 'ккал', needK === 0 ? 'цель уже покрыта' : '')}${res('Объём смеси', fmt(vol), 'мл/сут', `${fmt(vol / r.hrs)} мл/ч за ${r.hrs} ч · смесь ${fmt(r.den, 2)} ккал/мл`)}${needK > 0 ? res('Белок из этого объёма', fmt(protV), 'г', protV + pnP < r.protLo * 0.9 ? 'меньше цели — нужен белковый модуль или смесь с большим содержанием белка' : '') : ''}</div>`);
+    else h += call('Для расчёта смеси укажите энергетическую плотность больше нуля, белок от нуля и продолжительность кормления больше 0 и до 24 ч.');
+    h += calcDetails('Цель по энергии и белку', [
+      `Сутки ОРИТ: ${r.day}. ${n('n_day') === null ? 'По дате поступления.' : 'Указаны вручную.'}`,
+      r.obese ? `Расчётная масса = ${fmt(r.ibw, 2)} + 0,33 × (${fmt(p.weight, 2)} − ${fmt(r.ibw, 2)}) ≈ ${fmt(r.wE, 2)} кг` : `Расчётная масса из карты: ${fmt(r.wE, 2)} кг.`,
+      `Энергия = ${fmt(r.kk, 2)} ккал/кг/сут × ${fmt(r.wE, 2)} кг ≈ ${fmt(r.goal, 2)} ккал/сут`,
+      `Белок = ${fmt(r.pLo, 2)}${r.pLo === r.pHi ? '' : '–' + fmt(r.pHi, 2)} г/кг/сут × ${fmt(r.wE, 2)} кг ≈ ${r.protTxt} г/сут`
+    ], NUTR_SOURCES[r.src]);
+    if (r.mixValid) h += calcDetails('Объём, скорость и белок из смеси', [
+      ...g.parts.filter(part => part.nn).map(part => `${part.t}: ${part.note} → ${fmt(part.kcal, 2)} ккал`),
+      'Расчёт на полные сутки. Из цели вычитаются калории из лекарств и глюкозы, а также учтённое парентеральное питание.',
+      `Энергия из смеси = максимум(0, ${fmt(r.goal, 2)} − ${fmt(g.nn, 2)} − ${fmt(pnK, 2)}) ≈ ${fmt(needK, 2)} ккал/сут`,
+      `Объём = ${fmt(needK, 2)} ккал / ${fmt(r.den, 2)} ккал/мл ≈ ${fmt(vol, 2)} мл/сут`,
+      `Скорость = ${fmt(vol, 2)} мл / ${fmt(r.hrs, 2)} ч ≈ ${fmt(vol / r.hrs, 2)} мл/ч`,
+      `Белок из смеси = ${fmt(vol, 2)} мл × ${fmt(r.pd, 2)} г / 100 мл ≈ ${fmt(protV, 2)} г/сут`
+    ]);
+    if (r.method !== 'none') h += res('Для сравнения: ' + r.cmpTxt,fmt(r.cmp),'ккал/сут',
+      isN(r.cmp) ? 'Расчётная оценка энергозатрат' : 'Проверьте МОД и максимальную температуру') + nutritionComparisonDetails(r,p);
+    if (g.parts.length) h += calcDetails('Доля полученного за сутки',[
+      `Энергия: ${fmt(g.kcal, 2)} ккал / ${fmt(r.goal, 2)} ккал × 100 ≈ ${fmt(g.kcal / r.goal * 100, 2)}%.`,
+      `Белок: ${fmt(g.prot, 2)} г / ${fmt(r.protLo, 2)} г (нижняя граница цели) × 100 ≈ ${fmt(g.prot / r.protLo * 100, 2)}%.`
+    ]);
     // по суткам
     const from = p.admit || Object.keys(p.days).sort()[0];
     const rows = Object.keys(p.days).filter(x => (!from || x >= from) && x <= p.day).sort().map(iso => { const gg = nutrGot(iso); if (!gg.kcal && !gg.prot) return null; const rr = nutrCalc(dayNumOf(iso)); return rr ? { iso, dn: dayNumOf(iso), k: gg.kcal, pr: gg.prot, goal: rr.goal, pg: rr.protLo } : null; }).filter(Boolean);
@@ -216,9 +334,6 @@ function refeedDx() {
         res('Энергетический баланс за сутки с записями', sgn(def), 'ккал', `${rows.length} сут; цель каждого дня — по суткам в ОРИТ при текущей массе. ${nokr()}Накопленный дефицит связан с осложнениями (ESPEN)`, def < -5000 ? 'warn' : ''));
     }
     if (r.obese) h += call(`${kr('nut')}ИМТ ${fmt(r.b, 1)}: расчёт на скорректированную массу ${fmt(r.adj, 1)} кг = ИдМТ + 0,33 × (факт − ИдМТ); белок 1,3 г/кг скорректированной массы.`, 'info');
-    const ap = C.sumPts(ap2Pts());
-    const mn = C.mnutric({ age: p.age, apache: ap, sofa: C.sumPts(C.sofa2(sofa2In())), comorb: chronicCount() >= 2, daysPre: on('n_pre') });
-    if (isN(mn)) h += res('mNUTRIC', mn, 'из 9', `${nokr()}${mn >= 5 ? 'высокий нутритивный риск' : 'низкий риск'}; APACHE II ${ap}, сопутствующих ${chronicCount()}`, mn >= 5 ? 'warn' : 'ok');
     h += sec('Порядок', steps([
       `${kr('nut')}Оценить возможность раннего энтерального питания на следующее утро после поступления; при длительной ИВЛ — через назогастральный или назоинтестинальный зонд. Постпилорический доступ — при непереносимости желудочного кормления или высоком риске аспирации.`,
       `${kr('sepsis')}При сепсисе энтеральное питание начать в течение 72 ч, в первые дни — трофическое, с малых доз (от 500 ккал/сут). Если зондовое питание невозможно 3–5 сут — парентеральное в первые 24–48 ч; аминокислоты и липиды ≤ 0,1 г/кг/ч, глюкоза ≤ 0,5 г/кг/ч.`,
@@ -229,34 +344,35 @@ function refeedDx() {
       [true, 'Белок у пациентов ОРИТ — 1,3 г/кг/сут; энергия 25–30 ккал/кг', 'nutPer'],
       [true, 'Сепсис: нестабилен — 20–25 ккал/кг и белок 1–1,2 г/кг; стабилен — 30–35 ккал/кг и 1,5–2 г/кг', 'sepsis'],
       [false, 'Состав продуктов (ккал и белок / аминокислоты на 100 мл или на мешок)', 'инструкции по применению (ГРЛС, Видаль, РЛС) и данные производителей; Нутрифлекс Липид — липиды 50 г ≈ 475 ккал на 1250 мл'],
-      [false, 'Пропофол ≈ 1,1 ккал/мл; глюкоза 3,4 ккал/г; накопленный дефицит энергии; ESPEN (≤ 70% в первые 3 сут, 1,3 г/кг); формулы; mNUTRIC; остаточный объём', 'ESPEN ICU 2019/2023; ASPEN/SCCM 2016']]);
+      [false, 'Пропофол ≈ 1,1 ккал/мл; глюкоза 3,4 ккал/г; накопленный дефицит энергии; ESPEN (≤ 70% в первые 3 сут, 1,3 г/кг); формулы; остаточный объём', 'ESPEN ICU 2019/2023; ASPEN/SCCM 2016']]);
   };
 }
 
 /* ---------- рефидинг-синдром ---------- */
 reg({
-  id: 'refeed', g: 'Питание', t: 'Рефидинг-синдром', s: 'риск, профилактика, признаки после начала питания',
-  sum() { const dx = refeedDx(); if (dx && dx.rh) return 'рефидинг-гипофосфатемия'; const r = refeedRisk(); return r.high ? 'высокий риск' : r.known ? 'нет высокого риска' : ''; },
+  id: 'refeed', g: 'Питание', t: 'Рефидинг-синдром', s: 'риск, профилактика, электролиты после начала питания',
+  sum() {
+    const dx = refeedDx(), r = refeedRisk();
+    return dx?.rh ? 'снижение фосфора после начала питания' : r.high ? 'высокий риск' : r.known ? 'критерии высокого риска не набраны' : '';
+  },
   view() {
     return sec('Данные до начала питания', grid(num('weight'), num('height'), num('n_wl'), num('n_noeat'), num('k'), num('phos'), num('mg')) +
-      `<p class="mini">K⁺, фосфор и Mg²⁺ берутся из анализов до первого дня питания (по балансу) или из текущих, если питания ещё не было.</p>` +
-      `<div class="togs">${tog('fl_alcohol', 'Хронический алкоголизм')}${tog('fl_rfdrug', 'Инсулин, химиотерапия, антациды или диуретики', 'определяется и по «Назначениям»')}${tog('fl_cachexia', 'Истощение / кахексия')}${tog('fl_rfdoc', 'Врач считает риск высоким по другим причинам')}</div>`) + `<div id="out"></div>`;
+      grid(sel('rf_low', MNUTRIC_STATES, {l:'Были низкие K⁺, фосфор или Mg²⁺ до начала питания'}),
+        sel('rf_history', MNUTRIC_STATES, {l:'Есть алкоголь или препараты из перечня NICE'})) +
+      `<div class="togs">${tog('fl_alcohol','Алкоголь в анамнезе')}${tog('fl_rfdrug','Инсулин, химиотерапия, антациды или диуретики')}${tog('fl_rfdoc','Врач считает риск высоким по другим причинам')}</div>`) +
+      sec('Начало питания', grid(txt('rf_startDate',{l:'Дата начала или возобновления'}),txt('rf_startTime',{l:'Время начала или возобновления'}))) + '<div id="out"></div>';
   },
   out() {
-    const r = refeedRisk(), dx = refeedDx(); const w = P().weight; let h = '';
-    const ck = x => `<div class="res ${x.ok ? 'warn' : ''}"><span class="rl">${x.t}</span><span class="rv">${x.ok ? '✓' : '—'}</span></div>`;
-    h += `<div class="bigs">${big('Риск рефидинг-синдрома', r.high ? 'высокий' : r.known ? 'нет критериев' : 'не оценён', '', r.high ? (r.maj ? `больших критериев: ${r.maj}` : r.min >= 2 ? `малых критериев: ${r.min}` : 'по решению врача / кахексия') : 'нужен 1 большой или 2 малых критерия', r.high ? 'bad' : r.known ? 'ok' : '')}${r.st ? big('Питание начато', dShort(r.st), '', `сутки в ОРИТ: ${dayNumOf(r.st)}`) : ''}</div>`;
-    let dh = '';
-    if (dx) {
-      if (dx.rh) dh += call(`${nokr()}<b>Рефидинг-гипофосфатемия</b> (Doig 2015): фосфор ${fmt(dx.rh.base, 2)} → ${fmt(dx.rh.min, 2)} ммоль/л (${dShort(dx.rh.iso)}) — снижение > 0,16 до < 0,65 в первые 72 ч питания.`, 'bad') +
-        sec('Что делать', steps([`${nokr()}Ограничить энергию на 48 ч, затем постепенно увеличивать (ESPEN ICU 2019). В исследовании Doig — около 20 ккал/ч (≈ 500 ккал/сут) 2 сут, затем возврат к цели за 2–3 сут.`, 'Восполнить фосфор — <a href="#phos">расчёт дозы</a>; K⁺ и Mg²⁺ — по уровню (<a href="#k">Калий</a>, <a href="#mg">Магний</a>).', `${nokr()}Тиамин, если ещё не назначен.`]));
-      if (dx.drops.length) dh += sec('Снижение после начала питания (ASPEN 2020)', `<div class="rs">${dx.drops.map(x => res(x.t, `−${fmt(x.pct)}%`, '', `${fmt(x.base, 2)} → ${fmt(x.min, 2)} ммоль/л (${dShort(x.iso)}) · ${x.g}`, x.pct > 30 ? 'bad' : 'warn')).join('')}</div><p class="mini">${nokr()}Рефидинг-синдром по ASPEN: снижение фосфора, K⁺ или Mg²⁺ на 10–20% — лёгкий, 20–30% — умеренный, > 30% или органная дисфункция — тяжёлый; в первые 5 сут после начала или увеличения питания.</p>`);
-      else if (!dx.rh) dh += `<p class="mini">После начала питания (${dRu(dx.st)}) значимого снижения фосфора, K⁺ и Mg²⁺ нет${['phos', 'k', 'mg'].some(k => isN(preFeed(k, dx.st))) ? '' : ' — или нет анализов до начала питания'}.</p>`;
-    } else dh += `<p class="mini">Питание по балансу ещё не начато — признаки рефидинга оценятся сами после начала.</p>`;
-    h += dh;
-    h += sec('Большие критерии (достаточно одного)', `<div class="rs">${r.items.filter(x => x.M).map(ck).join('')}</div>`) + sec('Малые критерии (нужно два)', `<div class="rs">${r.items.filter(x => !x.M).map(ck).join('')}</div>`);
+    const r = refeedRisk(), dx = refeedDx(), w = P().weight;
+    const label = r.high ? 'Высокий' : r.known ? 'Критерии высокого риска не набраны' : 'Оценка неполная';
+    let h = big('Риск рефидинг-синдрома',label,'',r.doc ? 'Высокий риск отмечен по клинической оценке' : '',r.high ? 'warn' : '') +
+      calcDetails('Риск рефидинга', [
+        `Подтверждено больших критериев: ${r.maj}; малых: ${r.min}. Для высокого риска достаточно одного большого или двух малых.`,
+        ...r.items.map(x => `${x.t} · ${x.ok === null ? 'не оценено' : x.ok ? 'есть' : 'нет'}.`)
+      ],RF_NICE) + refeedDynamics(dx);
     if (r.high) {
-      const k1 = isN(w) ? (r.extreme ? 5 : 10) * w : null;
+      const k1 = w > 0 ? (r.extreme ? 5 : 10) * w : null;
+      if (k1 !== null) h += calcDetails('Стартовая энергия', [`${r.extreme ? 5 : 10} ккал/кг/сут × ${fmt(w, 3)} кг = ${fmt(k1, 2)} ккал/сут. Ориентир верхней границы по NICE.`], RF_NICE);
       h += sec('Профилактика', steps([
         `${kr('nut')}Наращивать энергию и белок постепенно, за 3–5 сут.`,
         `${nokr()}Старт — не более <b>${r.extreme ? 5 : 10} ккал/кг/сут</b>${isN(k1) ? ` (${fmt(k1)} ккал)` : ''}${r.extreme ? ' (ИМТ < 14 или почти без питания > 15 сут)' : ''}; полная потребность — к 4–7-м сут (NICE).`,
@@ -273,36 +389,50 @@ reg({
 });
 
 /* ---------- фосфор ---------- */
+const PHOS_CLARK = ['https://pubmed.ncbi.nlm.nih.gov/7664552/', 'Clark и соавт. · исследование фосфата при нутритивной поддержке, 1995'];
+const PHOS_GLYCO = ['https://registrasiobat.pom.go.id/files/assesment-reports/01762418886.pdf', 'Глицофос · зарубежная инструкция'];
+function phosphateConversion(amount, strength, sodium) {
+  if (!(amount > 0) || !(strength > 0) || (sodium !== null && sodium < 0)) return null;
+  const volume = amount / strength;
+  return {volume, sodium:sodium === null ? null : volume * sodium};
+}
 reg({
-  id: 'phos', g: 'Электролиты и КОС', t: 'Фосфор', s: 'гипофосфатемия, доза фосфата',
-  sum() { const v = n('phos'); return isN(v) ? `P ${fmt(v, 2)}` : ''; },
-  view() { return sec('Данные', grid(num('phos'), num('weight'), num('cr'), num('cai'))) + `<div class="togs">${tog('ph_sym', 'Есть проявления', 'слабость дыхательных мышц, трудное отлучение от ИВЛ, рабдомиолиз, гемолиз, аритмия, снижение сократимости')}${tog('rrt', 'Пациент на ЗПТ')}</div><div id="out"></div>`; },
+  id:'phos', g:'Электролиты и КОС', t:'Фосфор', s:'лабораторный референс и пересчёт назначенного фосфата',
+  sum() { const v = n('phos'); return v > 0 ? `P ${fmt(v, 2)}` : ''; },
+  view() {
+    return sec('Измерение и референс', grid(num('phos'),num('ph_lo',{l:'Нижняя граница лаборатории',u:'ммоль/л'}),
+      num('ph_hi',{l:'Верхняя граница лаборатории',u:'ммоль/л'}),num('cr'),num('cai'))) +
+      extraPanel('phosphateDose','Пересчёт по маркировке препарата','Назначенный фосфат и содержание натрия', grid(num('ph_dose',{l:'Назначено фосфата',u:'ммоль'}),
+        num('ph_conc',{l:'Фосфат по маркировке',u:'ммоль/мл'}),
+        num('ph_sodium',{l:'Натрий по маркировке, если указан',u:'ммоль/мл'})) +
+        '<p class="mini">Введите дозу, уже определённую врачом. Результат показывает объём концентрата и количество Na⁺, если указан его состав.</p>', ['ph_dose','ph_conc','ph_sodium']) +
+      '<div id="out"></div>';
+  },
   out() {
-    const v = n('phos'); if (!isN(v)) return need(['phos']);
-    const p = P(); let h = '';
-    if (v > 1.45) return `<div class="bigs">${big('Гиперфосфатемия', fmt(v, 2), 'ммоль/л', 'норма 0,81–1,45', v > 2 ? 'bad' : 'warn')}</div>` + steps(['Остановить введение фосфата (в т. ч. в составе ПП).', 'Частые причины: ОПП / ХБП, рабдомиолиз, синдром лизиса опухоли, ДКА в начале лечения.', 'Выраженная с гипокальциемией и олиго-/анурией — показание к ЗПТ обсуждается в разделе «Почки».']) + basis([[false, 'Граница нормы 1,45 ммоль/л', 'референсы лабораторий различаются']]);
-    if (v >= 0.81) { h += `<div class="bigs">${big('Фосфор', 'норма', '', `${fmt(v, 2)} ммоль/л (0,81–1,45)`, 'ok')}</div>`; if (v < 0.97) h += `<p class="mini">${nokr()}У пациентов на нутритивной поддержке при 0,74–0,96 в исследовании Clark вводили 0,16 ммоль/кг.</p>`; }
-    const grade = v < 0.32 ? ['тяжёлая', 'bad'] : v < 0.65 ? ['умеренная', 'warn'] : v < 0.81 ? ['лёгкая', 'warn'] : null;
-    if (grade || v < 0.97) {
-      const ob = isN(p.weight) && isN(p.height) && C.bmi(p.weight, p.height) >= 30; const ibw = C.ibw(p.height, p.sex);
-      const w = ob ? C.adjbw(p.weight, ibw, 0.25) : p.weight;
-      const kg = v < 0.52 ? 0.64 : v < 0.74 ? 0.32 : 0.16;
-      if (grade) h += `<div class="bigs">${big('Гипофосфатемия', grade[0], '', `${fmt(v, 2)} ммоль/л · лёгкая 0,65–0,80, умеренная 0,32–0,64, тяжёлая < 0,32`, grade[1])}</div>`;
-      if (!isN(w)) h += need(['weight']);
-      else {
-        const mm = kg * w; const ren = (isN(crcl()) && crcl() < 30) || on('rrt') || fl('dial');
-        h += sec('Доза фосфата в/в', `<div class="bigs">${big('Фосфат', fmt(mm, 0), 'ммоль', `${fmt(kg, 2)} ммоль/кг × ${fmt(w, 1)} кг${ob ? ' (скорр. масса: ИдМТ + 0,25 × избыток)' : ''}`, '')}${big('Натрия глицерофосфат', fmt(mm, 0), 'мл', `1 мл = 1 ммоль фосфата + 2 ммоль Na⁺ → Na⁺ ${fmt(2 * mm)} ммоль`)}</div>` +
-          steps([`${nokr()}Не вводить неразведённым. По инструкции Глицофоса инфузия — не менее 8 ч; в исследованиях у пациентов ОРИТ болюс вводили со скоростью до 7,5 ммоль/ч (≥ ${fmt(mm / 7.5, 1)} ч).`, 'Контроль фосфора на следующее утро (при тяжёлой — через 6–12 ч), повторить дозу по уровню.', 'K⁺ и Mg²⁺ проверить одновременно — дефицит обычно сочетанный.', on('ph_sym') || grade && grade[0] === 'тяжёлая' ? '<b>Есть проявления / тяжёлая</b> — в/в восполнение обязательно, пересмотреть калорийность питания (возможен рефидинг).' : '']) +
-          (ren ? call(`${nokr()}КК < 30 мл/мин или ЗПТ: в исследованиях пациенты с почечной недостаточностью не участвовали; инструкция Глицофоса запрещает его при тяжёлой почечной недостаточности. На продлённой ЗПТ фосфор теряется с эффлюентом — восполняют по уровню с ежедневным контролем.`, 'warn') : '') +
-          (isN(n('na')) && n('na') > 150 ? call('Гипернатриемия — натрия глицерофосфат по инструкции противопоказан (дополнительный Na⁺).', 'bad') : '') +
-          (vasoNow() ? call('Пациент на вазопрессорах: по инструкции Глицофос противопоказан при шоке — решение за врачом с учётом тяжести гипофосфатемии.', 'warn') : '') +
-          ((isN(n('cai')) && n('cai') > 1.35) || (isN(n('ca')) && n('ca') > 2.6) ? call('Гиперкальциемия — риск преципитации фосфата кальция; не вводить вместе с кальцием в одной линии.', 'warn') : ''));
-      }
-      const dx = refeedDx(); if (dx && dx.rh) h += call(`Снижение фосфора в первые 72 ч питания — рефидинг-гипофосфатемия. <a href="#refeed">Что делать с питанием</a>`, 'bad');
-    }
-    return h + basis([
-      [false, 'Степени гипофосфатемии: лёгкая 0,65–0,80, умеренная 0,32–0,64, тяжёлая < 0,32 ммоль/л', 'общепринятая классификация; КР РФ для ОРИТ не найдено'],
-      [false, 'Доза 0,16 / 0,32 / 0,64 ммоль/кг при 0,74–0,96 / 0,52–0,73 / < 0,52 ммоль/л', 'Clark и др., Crit Care Med 1995; более высокие дозы при травме — Brown и др., JPEN 2006 (скорость 7,5 ммоль/ч)'],
-      [false, 'Натрия глицерофосфат: 1 мл = 1 ммоль фосфата + 2 ммоль Na⁺; инфузия ≥ 8 ч; противопоказания — дегидратация, гипернатриемия, гиперфосфатемия, тяжёлая почечная недостаточность, шок', 'инструкция Глицофос (Fresenius Kabi)']]);
+    const value = n('phos'), lo = n('ph_lo'), hi = n('ph_hi');
+    const dose = n('ph_dose'), concentration = n('ph_conc'), sodium = n('ph_sodium');
+    const hasReference = lo > 0 && hi > lo;
+    let h = value > 0 ? res('Измеренный фосфор',fmt(value, 3),'ммоль/л',observationSource('phos')) : '';
+    if (value > 0 && hasReference) {
+      const status = value < lo ? 'Ниже референса' : value > hi ? 'Выше референса' : 'В пределах референса';
+      h += res('Сравнение с диапазоном лаборатории',status,'',`${fmt(lo, 3)}–${fmt(hi, 3)} ммоль/л`);
+    } else h += call('Для сравнения укажите результат и обе границы референса лаборатории.');
+    const converted = phosphateConversion(dose, concentration, sodium);
+    if (converted) {
+      const {volume, sodium:totalNa} = converted;
+      h += res('Объём концентрата',fmt(volume, 3),'мл');
+      if (totalNa !== null) h += res('Натрий в рассчитанном объёме',fmt(totalNa, 3),'ммоль');
+      h += calcDetails('Пересчёт фосфата', [
+        `${fmt(dose, 3)} ммоль / ${fmt(concentration, 4)} ммоль/мл ≈ ${fmt(volume, 3)} мл концентрата.`,
+        totalNa !== null ? `${fmt(volume, 3)} мл × ${fmt(sodium, 4)} ммоль/мл ≈ ${fmt(totalNa, 3)} ммоль Na⁺.` : '',
+        'Конечное разведение и скорость инфузии определяются по инструкции формы и клинической ситуации.'
+      ]);
+    } else if ([dose, concentration, sodium].some(x => x !== null)) h += call('Укажите положительные дозу и концентрацию фосфата. Поле натрия можно оставить пустым.');
+    const dx = refeedDx();
+    if (dx?.rh) h += call('Есть снижение фосфора в первые 72 ч после начала питания. <a href="#refeed">Сравнение замеров</a>.','warn');
+    return h + det('О препаратах и дозах', [
+      infusionSource([PHOS_GLYCO[1], 'Для этой формы в инструкции указаны 1 ммоль фосфата и 2 ммоль натрия на мл. Инструкция относится к добавлению в парентеральное питание и содержит противопоказания, включая тяжёлую почечную недостаточность и шок.', PHOS_GLYCO[0]]),
+      src(bloodSource(PHOS_CLARK)) + '<p>Градуированная схема исследовалась у взрослых на специализированной нутритивной поддержке. Пациенты с почечной недостаточностью, ожирением и нарушениями обмена кальция исключались.</p>'
+    ].join(''));
   }
 });

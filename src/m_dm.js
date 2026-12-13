@@ -5,51 +5,92 @@ const mins = t => { if (!t) return null; const [a, b] = t.split(':').map(Number)
 function trendH(k, f = x => x.v) {
   const hs = hist(k).filter(x => x.t); if (hs.length < 2) return null;
   const a = hs[hs.length - 2], b = hs[hs.length - 1]; const dt = mins(b.t) - mins(a.t); if (!(dt > 0)) return null;
-  return { d: (f(b) - f(a)) / (dt / 60), from: a, to: b, h: dt / 60 };
+  const av = f(a), bv = f(b);
+  if (!isN(av) || !isN(bv)) return null;
+  return { d: (bv - av) / (dt / 60), from:{...a,v:av}, to:{...b,v:bv}, h:dt / 60 };
 }
 const cvpCm = () => { const m = cvpMm(); return isN(m) ? m * 1.36 : null; };
-const kcl = g => `${fmt(g, 1)} г/ч = ${fmt(g * 25)} мл/ч KCl 4% или ${fmt(g / 0.075, 1)} мл/ч KCl 7,5%`;
+const kcl = g => `${fmt(g, 2)} г/ч KCl`;
 
 /* ---------- ДКА и ГГС ---------- */
+const DM_ALG_2026 = ['https://doi.org/10.14341/DM20262S','«Алгоритмы специализированной медицинской помощи больным СД», 2026'];
+const DM_CRISIS = ['https://pmc.ncbi.nlm.nih.gov/articles/PMC11272983/','Международный консенсус по гипергликемическим кризам, 2024'];
+const dmEither = (...criteria) => criteria.includes(true) ? true : criteria.every(x => x === false) ? false : null;
 function dkaDx() {
-  const g = n('glu'), ph = n('ph'), hc = n('hco3'), na = n('na'), k = n('k'), cl = n('cl'), kt = n('ket'), uk = +(get('dk_uk') || 0);
-  const ven = on('dk_ven'); const pha = isN(ph) ? ph + (ven ? 0.05 : 0) : null; // венозный pH ниже артериального на 0,05–0,1
+  const valid = key => n(key) > 0 ? n(key) : null;
+  const g = valid('glu'), ph = valid('ph'), hc = valid('hco3'), na = valid('na'), k = valid('k'), cl = valid('cl');
+  const kt = n('ket') >= 0 ? n('ket') : null, urine = get('dk_uk');
+  const uk = ['0','1','2','3'].includes(String(urine)) ? Number(urine) : null;
+  const ven = on('dk_ven');
   const eo = C.effOsm(na, k, g), nc = C.naCorr16(na, g), ag = C.ag(na, cl, hc);
-  const ketosis = (isN(kt) && kt >= 3) || uk >= 2; const acid = (isN(pha) && pha < 7.3) || (isN(hc) && hc < 18);
-  const dmKnown = fl('dm1') || fl('dm2');
-  const r = { g, ph, pha, hc, na, k, eo, nc, ag, kt, uk, ketosis, acid, ven };
-  r.dka = ketosis && acid && ((isN(g) && g > 11.1) || dmKnown || on('dk_eu'));
-  r.eu = r.dka && isN(g) && g <= 11.1;
-  r.hhs = isN(eo) && eo > 320 && isN(g) && g > 30 && !r.dka && (!isN(pha) || pha > 7.3) && (!isN(hc) || hc > 15);
-  r.mix = r.dka && isN(eo) && eo > 320;
-  if (r.dka) {
-    const sbp = n('sbp'), hr = n('hr'), gc = gcsVal(); const sev = [];
-    if ((isN(pha) && pha < 7) || (isN(hc) && hc < 10) || (isN(k) && k < 3.5 && !on('dk_tx')) || (isN(sbp) && sbp < 90) || (isN(hr) && (hr < 60 || hr > 100) && isN(sbp) && sbp < 90) || (isN(gc) && gc <= 12) || (isN(kt) && kt > 6) || uk >= 3) r.sev = 3;
-    else if ((isN(pha) && pha < 7.25) || (isN(hc) && hc < 15) || (isN(ag) && ag > 12) || (isN(gc) && gc < 15)) r.sev = 2; else r.sev = 1;
-  }
-  r.name = r.mix ? 'ДКА + гиперосмолярность' : r.dka ? `ДКА ${['', 'лёгкий', 'умеренный', 'тяжёлый'][r.sev]}${r.eu ? ' (эугликемический)' : ''}` : r.hhs ? 'ГГС' : null;
-  return r;
+  const knownDM = fl('dm1') || fl('dm2');
+  const ketosis = kt !== null ? kt >= 3 : uk !== null ? uk >= 2 : null;
+  const acid = dmEither(ph === null ? null : ph < 7.3, hc === null ? null : hc < 18);
+  const glycemia = knownDM ? true : g === null ? null : g >= 11.1;
+  const dkaCriteria = [[glycemia,'Глюкоза ≥ 11,1 ммоль/л или ранее установленный диабет'],
+    [ketosis,'β-гидроксибутират ≥ 3 ммоль/л или кетонурия ≥ ++ при отсутствии результата крови'],
+    [acid,'pH < 7,3 или HCO₃⁻ < 18 ммоль/л']];
+  const effective = na !== null && g !== null ? 2 * na + g : null;
+  const urea = valid('urea');
+  const total = effective !== null && urea !== null ? effective + urea : null;
+  const hhsCriteria = [
+    [g === null ? null : g >= 33.3,'Глюкоза ≥ 33,3 ммоль/л'],
+    [dmEither(effective === null ? null : effective > 300, total === null ? null : total > 320), 'Эффективная осмоляльность > 300 или общая > 320 мОсм/кг по консенсусу'],
+    [kt !== null ? kt < 3 : uk !== null ? uk < 2 : null, 'β-гидроксибутират < 3 ммоль/л или кетонурия < ++'],
+    [ph !== null && hc !== null ? ph >= 7.3 && hc >= 15 : null, 'И pH ≥ 7,3, и HCO₃⁻ ≥ 15 ммоль/л']
+  ];
+  const dka = dkaCriteria.every(([x]) => x === true), hhs = hhsCriteria.every(([x]) => x === true);
+  const eu = dka && g !== null && g < 11.1;
+  const mix = dka && (eo > 320 || effective > 300 || total > 320);
+  const name = mix ? 'Критерии ДКА и гиперосмоляльность' : dka ? (eu ? 'Критерии эугликемического ДКА' : 'Критерии ДКА') : hhs ? 'Критерии ГГС' : null;
+  return {g, ph, hc, na, k, cl, eo, nc, ag, kt, uk, ketosis, acid, ven, dka, hhs, mix, eu, name, effective, total, urea, dkaCriteria, hhsCriteria};
 }
+function dmTrendResult(title, tr, unit) {
+  if (!tr || !isN(tr.d)) return '';
+  const shown = sgn(tr.d, 2);
+  return res(title, shown, unit + '/ч', `${tr.from.t} → ${tr.to.t}`) +
+    calcDetails(title,[`(${fmt(tr.to.v, 3)} − ${fmt(tr.from.v, 3)}) / ${fmt(tr.h, 3)} ч ≈ ${shown} ${unit}/ч.`, 'Положительное значение соответствует росту.']);
+}
+function dkaCalculations(r) {
+  const result = (title, value, unit, line, miss = '', source = DM_ALG_2026) =>
+    res(title, fmt(value, 2), unit, value === null ? miss : '') + (value === null ? '' : calcDetails(title,[line],source));
+  return result('Эффективная осмолярность по российским алгоритмам',r.eo,'мОсм/л',
+    `2 × (${fmt(r.na, 3)} + ${fmt(r.k, 3)}) + ${fmt(r.g, 3)} = ${fmt(r.eo, 2)} мОсм/л.`,'Нужны Na, K и глюкоза') +
+    result('Эффективная осмоляльность по консенсусу',r.effective,'мОсм/кг',
+      `2 × ${fmt(r.na, 3)} + ${fmt(r.g, 3)} = ${fmt(r.effective, 2)} мОсм/кг.`,'Нужны Na и глюкоза',DM_CRISIS) +
+    result('Общая осмоляльность по консенсусу',r.total,'мОсм/кг',
+      `2 × ${fmt(r.na, 3)} + ${fmt(r.g, 3)} + ${fmt(r.urea, 3)} = ${fmt(r.total, 2)} мОсм/кг.`,'Нужны Na, глюкоза и мочевина',DM_CRISIS) +
+    result('Скорректированный натрий',r.nc,'ммоль/л',
+      r.g > 5.5 ? `${fmt(r.na, 3)} + 1,6 × (${fmt(r.g, 3)} − 5,5) / 5,5 ≈ ${fmt(r.nc, 2)} ммоль/л.` :
+        'Поправка для гипергликемии применяется при глюкозе выше 5,5 ммоль/л.', 'Нужны Na и глюкоза') +
+    result('Анионная разница',r.ag,'ммоль/л',
+      `${fmt(r.na, 3)} − (${fmt(r.cl, 3)} + ${fmt(r.hc, 3)}) = ${fmt(r.ag, 2)} ммоль/л.`,'Нужны Na, Cl и HCO₃⁻');
+}
+function crisisSummary(r) {
+  const render = ([state,label]) => res(label,state === null ? 'Не оценено' : state ? 'Да' : 'Нет');
+  const missing = [...r.dkaCriteria,...r.hhsCriteria].some(([state]) => state === null);
+  return big('Проверка критериев',r.name || (missing ? 'Данные неполные' : 'Все критерии не набраны')) +
+    det('Критерии ДКА и ГГС', '<h4>ДКА</h4>' + r.dkaCriteria.map(render).join('') + '<h4>ГГС</h4>' +
+      r.hhsCriteria.map(render).join('') + src(bloodSource(DM_CRISIS))) +
+    (on('dk_eu') && !r.dka ? call('При подозрении на эугликемический ДКА оцените кетоны и ацидоз даже при невысокой глюкозе.', 'warn') : '');
+}
+
 reg({
   id: 'dka', g: 'Диабет и глюкоза', t: 'ДКА и ГГС', s: 'кетоацидоз, гиперосмолярное состояние',
   sum() { const r = dkaDx(); return r.name || ''; },
   view() {
     return `<p class="lead">Диагностика и лечение кетоацидоза и гиперосмолярного гипергликемического состояния у взрослых. Каждый ввод глюкозы, натрия, калия и КОС — новый замер с временем: по ним считается скорость снижения.</p>` +
-      sec('Анализы', grid(num('glu'), num('ph'), num('hco3'), num('na'), num('k'), num('cl'), num('ket', { h: 'кетоацидоз: ≥ 3; > 6 — тяжёлый' }), num('lac'), num('wbc')) +
-        seg('dk_uk', [['0', 'нет'], ['1', '+'], ['2', '++'], ['3', '+++']], { l: 'Кетоны в моче', def: '0', w: 1 }) +
-        `<div class="togs">${tog('dk_ven', 'pH и HCO₃ из венозной или капиллярной крови', 'венозный pH на 0,05–0,1 ниже артериального')}${tog('dk_tx', 'Калий измерен уже на фоне лечения')}${tog('fl_dm1', 'Сахарный диабет 1 типа')}${tog('fl_dm2', 'Сахарный диабет 2 типа')}${tog('fl_sglt2', 'Принимал иНГЛТ-2 (глифлозины)')}${tog('dk_eu', 'Подозрение на эугликемический ДКА', 'иНГЛТ-2, алкоголь, голодание')}</div>`) +
+      sec('Анализы', grid(num('glu'), num('ph'), num('hco3'), num('na'), num('k'), num('cl'), num('urea'), num('ket', { h: 'кетоацидоз: ≥ 3; > 6 — тяжёлый' }), num('lac'), num('wbc')) +
+        seg('dk_uk', [['', 'Не оценено'], ['0', 'нет'], ['1', '+'], ['2', '++'], ['3', '+++']], { l: 'Кетоны в моче', w: 1 }) +
+        `<div class="togs">${tog('dk_ven', 'pH и HCO₃ из венозной или капиллярной крови', 'Для диагностических критериев используется измеренный pH')}${tog('dk_tx', 'Калий измерен уже на фоне лечения')}${tog('fl_dm1', 'Сахарный диабет 1 типа')}${tog('fl_dm2', 'Сахарный диабет 2 типа')}${tog('fl_sglt2', 'Принимал иНГЛТ-2 (глифлозины)')}${tog('dk_eu', 'Подозрение на эугликемический ДКА', 'иНГЛТ-2, алкоголь, голодание')}</div>`) +
       sec('Гемодинамика и волемия', grid(num('sbp'), num('hr'), num('cvp', { u: cvpUL() })) + `<p class="mini">ШКГ — из раздела «ШКГ и RASS»: ${isN(gcsVal()) ? gcsVal() : 'не заполнена'}.</p>`) +
       sec('Ход лечения', grid(num('dk_h', { l: 'Часов от начала лечения', u: 'ч', ph: '0' }), num('dk_ins', { l: 'Инсулин сейчас', u: 'ЕД/ч' }), num('dk_vol', { l: 'Введено жидкости с начала', u: 'мл' }))) +
       `<div id="out"></div>`;
   },
   out() {
     const r = dkaDx(); const w = P().weight; const p = P();
-    if (!isN(r.g) && !isN(r.ph)) return need(['glu', 'ph', 'hco3', 'na', 'k']);
-    let h = '';
-    const tone = r.sev === 3 || r.mix ? 'bad' : r.dka || r.hhs ? 'warn' : 'ok';
-    h += `<div class="bigs">${big('Заключение', r.name || 'критериев ДКА / ГГС нет', '', r.name ? (r.dka ? `кетоны ${isN(r.kt) ? fmt(r.kt, 1) + ' ммоль/л' : r.uk ? '+'.repeat(r.uk) + ' в моче' : '—'} · pH ${isN(r.ph) ? fmt(r.ph, 2) : '—'}${r.ven ? ' (вен.)' : ''} · HCO₃ ${isN(r.hc) ? fmt(r.hc) : '—'}` : `осмолярность ${fmt(r.eo)} · ацидоза и кетоза нет`) : 'ДКА: глюкоза > 11,1 (или известный СД), кетоны ≥ 3 ммоль/л или ++ в моче, pH < 7,3 или HCO₃ < 18. ГГС: глюкоза обычно > 35, осмолярность > 320, нет ацидоза и кетоза', tone)}</div>`;
-    h += `<div class="rs">${res('Эффективная осмолярность', fmt(r.eo), 'мосм/л', '2 × (Na + K) + глюкоза; норма 285–295', r.eo > 320 ? 'bad' : r.eo > 295 ? 'warn' : '')}${res('Na скорректированный', isN(r.nc) ? fmt(r.nc) : '—', 'ммоль/л', `Na + 1,6 × (глюкоза − 5,5) / 5,5 — для выбора раствора${isN(r.na) && isN(r.g) ? `<span class="alt">по коэффициенту 2,4 (Hillier 1999, нет в КР РФ): ${fmt(C.naCorrGlu(r.na, r.g, 2.4))}</span>` : ''}`, r.nc > 145 ? 'warn' : '')}${res('Анионная разница', isN(r.ag) ? fmt(r.ag) : '—', 'ммоль/л', 'Na − (Cl + HCO₃): лёгкий ДКА 10–12, умеренный и тяжёлый > 12')}${isN(n('wbc')) ? res('Лейкоциты', fmt(n('wbc'), 1), '×10⁹/л', n('wbc') > 25 ? '> 25 — вероятна инфекция' : n('wbc') < 15 ? '< 15 — стрессовый лейкоцитоз' : '') : ''}${isN(n('lac')) && n('lac') > 2 ? res('Лактат', fmt(n('lac'), 1), 'ммоль/л', 'при ГГС часто сопутствует лактатацидоз', 'warn') : ''}</div>`;
-    if (!r.dka && !r.hhs) return h + basis([['a', 'Критерии ДКА и ГГС, эффективная осмолярность, скорректированный Na', 'dm']]);
+    let h = crisisSummary(r) + dkaCalculations(r) + dmTrendResult('Изменение глюкозы', trendH('glu'), 'ммоль/л');
+    if (!r.dka && !r.hhs) return h;
     if (r.eu || fl('sglt2')) h += call(`${alg()}${r.eu ? 'Эугликемический ДКА — ' : ''}на фоне иНГЛТ-2 кетоацидоз возможен при невысокой гликемии. После ДКА иНГЛТ-2 противопоказаны.`, 'warn');
     if (r.hhs || r.mix) h += call(`${alg()}Неврологическая симптоматика при ГГС полиморфна и уходит при нормализации осмолярности. Не путать с отёком мозга — не назначать мочегонные вместо регидратации. Если после снижения осмолярности симптомы сохраняются — КТ головы.`, 'warn');
 
@@ -72,16 +113,16 @@ reg({
 
     // --- калий
     const k = r.k; let kTxt, kTone = 'ok';
-    if (!isN(k)) { kTxt = `K⁺ неизвестен: начать не позднее 2 ч от старта инсулина — ${kcl(1.5)} под контролем ЭКГ и диуреза.`; kTone = 'warn'; }
-    else if (k < 3) { kTxt = `K⁺ ${fmt(k, 1)} < 3: ${kcl(2.75)} (2,5–3 г/ч); <b>инсулин остановить на 1 ч</b>.`; kTone = 'bad'; }
-    else if (k < 4) kTxt = `K⁺ ${fmt(k, 1)}: ${kcl(2)}.`;
-    else if (k < 5) kTxt = `K⁺ ${fmt(k, 1)}: ${kcl(1.5)}.`;
-    else if (k <= 5.5) kTxt = `K⁺ ${fmt(k, 1)}: ${kcl(1)}.`;
-    else { kTxt = `K⁺ ${fmt(k, 1)} > 5,5: препараты калия не вводить; повторить через 2 ч — на фоне инсулина K⁺ быстро снижается.`; kTone = 'warn'; }
-    h += sec('Калий', `${call(alg() + kTxt, kTone === 'bad' ? 'bad' : kTone === 'warn' ? 'warn' : 'info')}${isN(k) && k < 3.3 ? call(`${alg()}K⁺ < 3,3 — <b>сначала восполнить калий, потом начинать инсулин</b>.`, 'bad') : ''}<p class="mini">${alg()}Калий начинают одновременно с инсулином. Высокие скорости — только в центральную вену. ${r.hhs ? 'При ГГС дефицит калия обычно больше, чем при ДКА.' : ''} Контроль K⁺: исходно, через 2 ч от начала инсулина, затем каждые 4 ч.</p>`);
+    if (!isN(k)) { kTxt = 'Уточните исходный K⁺ для выбора тактики восполнения и начала инсулина.'; kTone = 'warn'; }
+    else if (k < 3) { kTxt = `K⁺ ${fmt(k, 3)} < 3: 2,5–3 г/ч KCl; <b>инсулин остановить на 1 ч</b>.`; kTone = 'bad'; }
+    else if (k < 4) kTxt = `K⁺ ${fmt(k, 3)}: ${kcl(2)}.`;
+    else if (k < 5) kTxt = `K⁺ ${fmt(k, 3)}: ${kcl(1.5)}.`;
+    else if (k <= 5.5) kTxt = `K⁺ ${fmt(k, 3)}: ${kcl(1)}.`;
+    else { kTxt = `K⁺ ${fmt(k, 3)} > 5,5: препараты калия не вводить; повторить через 2 ч — на фоне инсулина K⁺ быстро снижается.`; kTone = 'warn'; }
+    h += sec('Калий', `${call(alg() + kTxt, kTone === 'bad' ? 'bad' : kTone === 'warn' ? 'warn' : 'info')}${isN(k) && k < 3.3 ? call(`${alg()}K⁺ < 3,3 — <b>сначала восполнить калий, потом начинать инсулин</b>.`, 'bad') : ''}<p class="mini">${alg()}Таблица относится к гипергликемическому кризу. Указана масса KCl за час, требуется разведение. Высокие скорости — только в центральную вену. ${r.hhs ? 'При ГГС дефицит калия обычно больше, чем при ДКА.' : ''} Контроль K⁺: исходно, через 2 ч от начала инсулина, затем каждые 4 ч.</p>`);
 
     // --- инсулин
-    const tr = trendH('glu'); const ins = n('dk_ins'); let iT = [];
+    const iT = [];
     if (r.hhs && !r.mix) {
       iT.push(`ГГС: высокая чувствительность к инсулину — в начале не вводить или <b>0,5–2 ЕД/ч, максимум 4 ЕД/ч</b> в/в.`);
       iT.push('Если через 4–5 ч после частичной регидратации и снижения Na сохраняется выраженная гипергликемия — перейти на дозы как при ДКА.');
@@ -91,19 +132,17 @@ reg({
       iT.push(`Далее: <b>0,1 ЕД/кг/ч</b>${isN(w) ? ` = ${fmt(0.1 * w, 1)} ЕД/ч = ${fmt(0.1 * w, 1)} мл/ч` : ''} при концентрации 1 ЕД/мл (50 ЕД + 2 мл 20% альбумина или 1 мл крови пациента, NaCl 0,9% до 50 мл — против сорбции в системе). Без инфузомата — болюсно в порт каждый час.`);
       iT.push('Нет венозного доступа: 0,2 ЕД/кг в/м, затем 5–10 ЕД/ч в/м; если через 2 ч глюкоза не снижается — перейти на в/в.');
     }
-    let corr = '';
-    if (tr) {
-      const fall = -tr.d; const lim = r.hhs ? 5 : 4;
-      const act = r.hhs ? (fall > 5 ? 'снижение > 5 ммоль/л/ч — уменьшить скорость инсулина' : 'в пределах допустимого') :
-        (hrs >= 2 && hrs <= 3 && fall < 3) ? '<b>не снижается на 3 ммоль/л/ч — удвоить дозу</b>, проверить гидратацию' :
-          fall > 5 ? '<b>> 5 ммоль/л/ч — следующую дозу пропустить</b>' : fall > 4 || (isN(r.g) && r.g <= 14) ? '<b>следующую дозу уменьшить вдвое</b>' : fall >= 3 ? 'оптимально — та же доза' : 'медленнее 3 ммоль/л/ч — проверить гидратацию; в первые 2–3 ч при отсутствии снижения — удвоить дозу';
-      corr = `<div class="bigs">${big('Скорость снижения глюкозы', fmt(fall, 1), 'ммоль/л/ч', `${tr.from.t} → ${tr.to.t}: ${fmt(tr.from.v, 1)} → ${fmt(tr.to.v, 1)}. ${act}`, fall > lim ? 'bad' : fall >= 3 || r.hhs ? 'ok' : 'warn')}${isN(ins) && !r.hhs ? big('Инсулин на следующий час', /удвоить/.test(act) ? fmt(ins * 2, 1) : /пропустить/.test(act) ? '0' : /вдвое/.test(act) ? fmt(ins / 2, 1) : fmt(ins, 1), 'ЕД/ч', 'по правилам ежечасной коррекции') : ''}</div>`;
-    } else corr = '<p class="mini">Для скорости снижения нужны 2 замера глюкозы с временем.</p>';
-    h += sec('Инсулин', steps(iT.map(x => alg() + x)) + corr + `<p class="mini">${alg()}Скорость снижения глюкозы — ${r.hhs ? 'не быстрее 5 ммоль/л/ч' : 'оптимально 3, не более 4 ммоль/л/ч'}; в первые сутки не снижать ниже 13–15 ммоль/л (риск отёка мозга).${r.hhs || r.mix ? ' Осмолярность — не быстрее 3–8 мосм/л/ч, натрий — не более 10 ммоль/л за сутки.' : ''}</p>`);
+    h += sec('Инсулин', r.k === null || r.k < 3.5 ?
+      call('Для начала или изменения инфузии сверяйте калий и протокол ведения криза.', 'warn') :
+      steps(iT.map(x => alg() + x)));
     if (r.hhs || r.mix) {
-      const ot = trendH('glu', x => { const t = x.t; const v = kk => { const z = valAt(kk, t); return z ? z.v : null; }; return C.effOsm(v('na'), v('k'), x.v) ?? NaN; });
+      const ot = trendH('glu', x => {
+        const atSameTime = key => hist(key).findLast(point => point.t === x.t)?.v ?? null;
+        return C.effOsm(atSameTime('na'), atSameTime('k'), x.v);
+      });
+      h += dmTrendResult('Изменение осмолярности', ot, 'мОсм/л');
       const nh = hist('na').filter(x => x.t);
-      h += `<div class="rs">${ot && isN(ot.d) ? res('Снижение осмолярности', fmt(-ot.d, 1), 'мосм/л/ч', 'цель ≤ 3–8', -ot.d > 8 ? 'bad' : 'ok') : ''}${nh.length >= 2 ? res('Изменение Na за сутки', sgn(nh[nh.length - 1].v - nh[0].v), 'ммоль/л', 'не более 10 за сутки', Math.abs(nh[nh.length - 1].v - nh[0].v) > 10 ? 'bad' : 'ok') : ''}</div>`;
+      h += `<div class="rs">${nh.length >= 2 ? res('Изменение Na за сутки', sgn(nh[nh.length - 1].v - nh[0].v), 'ммоль/л', 'не более 10 за сутки', Math.abs(nh[nh.length - 1].v - nh[0].v) > 10 ? 'bad' : 'ok') : ''}</div>`;
     }
 
     // --- бикарбонат и разрешение
@@ -120,7 +159,7 @@ reg({
       `${alg()}НМГ в профилактической дозе при отсутствии противопоказаний — высокий риск тромбозов.`,
       `${alg()}Антибиотики широкого спектра — инфекция частая причина ДКА.${r.hhs ? ' При ГГС — коагулограмма (минимум ПВ) и лактат.' : ''}`,
       `${alg()}Питание после восстановления сознания и глотания — дробно, с углеводами, инсулин короткого действия 1–2 ЕД на 1 ХЕ.`]));
-    return h + basis([['a', 'Критерии и тяжесть ДКА и ГГС, регидратация, растворы по скорректированному Na, инсулин, калий, гидрокарбонат, критерии разрешения, мониторинг', 'dm'], [false, 'Автоматическая оценка тяжести по введённым данным и пересчёт скорости снижения по замерам', 'расчёт приложения по таблицам «Алгоритмов»']]);
+    return h + basis([['a', 'Регидратация, растворы по скорректированному Na, инсулин, калий, гидрокарбонат, критерии разрешения, мониторинг', 'dm']]);
   }
 });
 
@@ -136,23 +175,39 @@ reg({
       seg('gi_alg', [['1', 'Алгоритм 1'], ['2', 'Алгоритм 2'], ['3', 'Алгоритм 3'], ['4', 'Алгоритм 4']], { l: `Алгоритм НВИИ (по умолчанию ${au}${au === 2 ? ' — АКШ, трансплантация, глюкокортикоиды или > 80 ЕД/сут' : ''})`, def: String(au), w: 1 }) +
       seg('gi_tg', [['std', '7,8–10 ммоль/л'], ['low', '6,1–7,8 ммоль/л']], { l: 'Целевой диапазон', def: 'std', w: 1, h: 'более низкий — у отдельных пациентов, если без гипогликемий' }) +
       `<div class="togs">${tog('gi_feed', 'Получает питание (энтеральное или парентеральное)')}${tog('fl_dm1', 'Сахарный диабет 1 типа')}${tog('fl_dm2', 'Сахарный диабет 2 типа')}${tog('fl_ins80', 'Инсулин > 80 ЕД/сут до болезни')}${tog('gi_hypo2', 'Глюкоза < 3,9 дважды подряд на текущем алгоритме')}</div>`) +
+      tog('gi_verified','НВИИ выбрана врачом по локальному протоколу ОРИТ') +
       det('Перед операцией: что делать с препаратами', periopView()) + `<div id="out"></div>`;
   },
   out() {
-    const g = n('glu'); if (!isN(g)) return need(['glu']);
-    const r0 = n('gi_rate') || 0, cc = n('gi_conc') ?? insConc0(); const alg0 = +(get('gi_alg') || nviiAuto()); const low = get('gi_tg') === 'low';
+    const g = n('glu');
+    if (!(g > 0)) return call('Укажите положительный измеренный уровень глюкозы.');
+    const dx = dkaDx();
+    if (g >= 3.9 && (dx.name || on('dk_eu') || g >= 33.3)) return call('При возможном гипергликемическом кризе сначала оцените критерии в <a href="#dka">«ДКА и ГГС»</a>.', 'warn');
+    const r0 = n('gi_rate'), cc = n('gi_conc'); const alg0 = +(get('gi_alg') || nviiAuto()); const low = get('gi_tg') === 'low';
     const lo = low ? 6.1 : 7.8, hi = low ? 7.8 : 10; const hs = hist('glu').filter(x => x.t); const tr = trendH('glu');
     let h = '';
     if (g < 3.9) {
       h += `<div class="bigs">${big('Гипогликемия', fmt(g, 1), 'ммоль/л', g < 3 ? 'уровень 2 (< 3,0) — клинически значимая' : 'уровень 1 (3,0–3,9)', 'bad')}${big('Инсулин', '0', 'ЕД/ч', 'остановить НВИИ', 'bad')}</div>`;
       h += steps([`${alg()}<b>Остановить инфузию инсулина; в/в 30–60 мл 40% глюкозы</b>, при необходимости повторять каждые 20 мин.`, `${alg()}После двукратного подтверждения глюкозы ≥ 3,9 — возобновить НВИИ с меньшей скоростью.`, `${alg()}Глюкоза < 3,9 два раза подряд — перейти на алгоритм ниже${alg0 > 1 ? ` (${alg0 - 1})` : ''}.`, `${alg()}Без сознания — 40–100 мл 40% глюкозы в/в до восстановления сознания; если не восстанавливается — капельно 5–10% глюкоза. При передозировке длительно действующих ПССП — глюкоза до полного выведения препарата.`]);
     } else {
+      if (!on('gi_verified')) return res('Текущая глюкоза',fmt(g, 2),'ммоль/л') +
+        dmTrendResult('Изменение глюкозы',tr,'ммоль/л') + call('Подтвердите выбор протокола НВИИ для расчёта по таблице.');
       let alg1 = alg0; let why = '';
       if (on('gi_hypo2') && alg0 > 1) { alg1 = alg0 - 1; why = 'дважды < 3,9 → алгоритм ниже'; }
-      else if (g > hi && tr && -tr.d < 3.3 && alg0 < 4) { alg1 = alg0 + 1; why = `снижение ${fmt(-tr.d, 1)} < 3,3 ммоль/л/ч вне цели → алгоритм выше`; }
+      else if (g > hi && r0 > 0 && tr && -tr.d < 3.3 && alg0 < 4) { alg1 = alg0 + 1; why = `снижение ${fmt(-tr.d, 1)} < 3,3 ммоль/л/ч вне цели → алгоритм выше`; }
       const rate = C.nviiRate(alg1, g);
-      h += `<div class="bigs">${big('Глюкоза', fmt(g, 1), 'ммоль/л', `${tr ? `изменение ${sgn(tr.d, 1)} ммоль/л/ч · ` : ''}цель ${fmt(lo, 1)}–${fmt(hi, 1)}`, g < lo ? 'warn' : g <= hi ? 'ok' : g > 12 ? 'bad' : 'warn')}${big('Инсулин по алгоритму ' + alg1, fmt(rate, 1), 'ЕД/ч', `= ${fmt(rate / cc, 1)} мл/ч${why ? ' · ' + why : ''}${r0 ? ` · сейчас ${fmt(r0, 1)}` : ''}`, '')}</div>`;
-      h += `<div class="scroll"><table class="tb"><thead><tr><th>Глюкоза</th>${[1, 2, 3, 4].map(a => `<th${a === alg1 ? ' class="cur"' : ''}>Алг. ${a}</th>`).join('')}</tr></thead><tbody>${['< 3,9', '3,9–6,1', '6,2–6,6', '6,7–8,3', '8,4–9,9', '10–11,6', '11,7–13,3', '13,4–14,9', '15–16,6', '16,7–18,3', '18,4–19,9', '≥ 20'].map((t, i) => { const curRow = C.NVII[0].length && i === (() => { let j = 0; while (j < C.NVII_G.length && g >= (C.NVII_G[j] - (j ? 0.05 : 0))) j++; return j; })(); return `<tr${curRow ? ' class="cur"' : ''}><td>${t}</td>${[0, 1, 2, 3].map(a => `<td>${C.NVII[a][i] ? fmt(C.NVII[a][i], C.NVII[a][i] < 1 ? 1 : C.NVII[a][i] % 1 ? 1 : 0) : 'стоп'}</td>`).join('')}</tr>`; }).join('')}</tbody></table></div><p class="mini">ЕД/ч, раствор 1 ЕД/мл через отдельный инфузомат.</p>`;
+      if (rate === null || r0 < 0 || cc !== null && cc <= 0) return call('Уточните алгоритм, текущую дозу и концентрацию.');
+      const row = C.nviiRow(g);
+      const bands = ['< 3,9', '3,9–6,1', '6,2–6,6', '6,7–8,3', '8,4–9,9', '10–11,6', '11,7–13,3', '13,4–14,9', '15–16,6', '16,7–18,3', '18,4–19,9', '≥ 20'];
+      h += `<div class="bigs">${big('Глюкоза', fmt(g, 1), 'ммоль/л', `${tr ? `изменение ${sgn(tr.d, 1)} ммоль/л/ч · ` : ''}цель ${fmt(lo, 1)}–${fmt(hi, 1)}`, g < lo ? 'warn' : g <= hi ? 'ok' : g > 12 ? 'bad' : 'warn')}${big('Инсулин по алгоритму ' + alg1, fmt(rate, 2), 'ЕД/ч', `${cc > 0 ? '= ' + fmt(rate / cc, 2) + ' мл/ч' : 'Введите концентрацию для мл/ч'}${why ? ' · ' + why : ''}${r0 ? ` · сейчас ${fmt(r0, 1)}` : ''}`, '')}</div>`;
+      h += calcDetails('НВИИ', [
+        `Глюкоза ${fmt(g, 3)} ммоль/л → строка ${bands[row]}, алгоритм ${alg1} → ${fmt(rate, 2)} ЕД/ч.`,
+        why || 'Использован выбранный или предложенный в форме исходный алгоритм.',
+        cc > 0 ? `${fmt(rate, 2)} ЕД/ч / ${fmt(cc, 4)} ЕД/мл = ${fmt(rate / cc, 2)} мл/ч.` : '',
+        'Строки, кроме порога гипогликемии 3,9, выбираются по глюкозе, округлённой до 0,1 ммоль/л.'
+      ], DM_ALG_2026) + dmTrendResult('Изменение глюкозы',tr,'ммоль/л');
+      h += `<div class="scroll"><table class="tb"><thead><tr><th>Глюкоза</th>${[1,2,3,4].map(a => `<th${a === alg1 ? ' class="cur"' : ''}>Алг. ${a}</th>`).join('')}</tr></thead><tbody>${bands.map((text,i) => `<tr${i === row ? ' class="cur"' : ''}><td>${esc(text)}</td>${C.NVII.map(column => `<td>${column[i] ? fmt(column[i], 2) : 'стоп'}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="mini">В таблице ЕД/ч. Скорость в мл/ч зависит от фактической концентрации.</p>`;
+
       h += steps([
         `${alg()}Цель в ОРИТ — 7,8–10 ммоль/л (у отдельных 6,1–7,8 без гипогликемий); ниже 6,1 не поддерживать; избегать гипогликемий и глюкозы > 12.`,
         `${kr('sepsis')}При сепсисе: инсулин — при глюкозе ≥ 10 ммоль/л (две пробы подряд выше 9–10); при > 12–13 — в/в, до 7 ЕД/ч.`,
@@ -163,7 +218,6 @@ reg({
         fl('dm1') ? 'СД 1 типа: инсулин полностью не отменять — риск кетоацидоза.' : '',
         `${alg()}НВИИ прекращают через 1–2 ч после первой п/к инъекции инсулина короткого действия или через 2–3 ч после продлённого.`]);
     }
-    const dx = dkaDx(); if (dx.name) h = call(`${alg()}<b>${dx.name}</b> — дозы инсулина, жидкость и калий по <a href="#dka">разделу «ДКА и ГГС»</a>, а не по этому алгоритму.`, 'bad') + h;
     if (hs.length) h += sec('Замеры глюкозы за сутки', tChart(hs));
     return h + basis([['a', 'Целевая гликемия в ОРИТ, алгоритмы НВИИ 1–4, стартовые скорости, глюкоза с калием, частота контроля, лечение гипогликемии, питание, подготовка к операции', 'dm'], [true, 'Порог начала инсулина при сепсисе ≥ 10 ммоль/л; в/в при > 12–13 до 7 ЕД/ч', 'sepsis']]);
   }

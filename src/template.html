@@ -10,20 +10,20 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ОРИТ">
 <!--PWA-->
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>/*CSS*/</style>
 </head>
 <body>
 <header>
   <a class="ib" href="#list" aria-label="Список пациентов"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></a>
   <a id="pchip" href="#pt"></a>
+  <button class="ib finderIcon" type="button" data-a="findOpen" aria-label="Поиск по приложению" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
   <div class="dn" aria-label="Сутки карты">
     <button type="button" data-a="dayPrev" aria-label="Предыдущие сутки">‹</button>
     <label class="dpick"><span id="dlab"></span><input type="date" id="dsel" aria-label="Выбрать сутки"></label>
     <button type="button" data-a="dayNext" aria-label="Следующие сутки">›</button>
   </div>
 </header>
+<aside id="saveProblem" class="call bad" hidden role="alert"><b>Изменения не сохранены на устройстве.</b> <button class="btn sm" data-a="retrySave">Повторить</button> <button class="btn sm" data-a="backup">Скачать текущие карты</button></aside>
 <main id="main"><p>Загрузка…</p></main>
 <nav id="nav" aria-label="Основные разделы">
   <a href="#home" data-v="home"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Разделы</a>
@@ -32,6 +32,10 @@
   <a href="#bal" data-v="bal"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 7h14M5 7l-3 7a4 4 0 0 0 6 0zM19 7l-3 7a4 4 0 0 0 6 0z"/></svg>Баланс</a>
   <a href="#card" data-v="card"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM14 3v5h5M9 13h7M9 17h7"/></svg>Карта</a>
 </nav>
+<dialog id="finder" aria-label="Поиск по приложению">
+  <div class="hsrch"><input id="finderInput" type="search" placeholder="Показатель, шкала, раздел" aria-label="Что найти" autocomplete="off" autofocus><button class="btn ghost" data-a="findClose">Закрыть</button></div>
+  <div id="finderHits"></div>
+</dialog>
 <div id="dlg" hidden></div>
 <div id="toast" hidden role="status"></div>
 <div id="upd" hidden><span>Доступна новая версия</span><span><button type="button" id="updGo">Обновить</button> <button type="button" id="updX" aria-label="Скрыть">×</button></span></div>
@@ -40,7 +44,7 @@
 {
 /*JS*/
 boot();
-window.__icu = { P, D, dAdd, today, dayObj, save, render, buildXlsx, importText, S: () => S, A, MI, yLine: () => sTry(() => yLine(), []) };
+window.__icu = { P, D, dAdd, today, dayObj, save, render, buildXlsx: () => withAnon(buildXlsx), importText, S: () => S, A, MI, yLine: () => sTry(() => yLine(), []) };
 document.getElementById('dsel').addEventListener('change', e => { if (e.target.value) { P().day = e.target.value; save(); render(true); } });
 try { if (navigator.storage && navigator.storage.persist && window.top === window.self) navigator.storage.persisted().then(ok => ok ? (persistState = 'разрешено') : navigator.storage.persist().then(g => { persistState = g ? 'разрешено' : 'не разрешено браузером'; })).catch(() => { }); } catch (e) { }
 go(location.hash.slice(1) || 'home');

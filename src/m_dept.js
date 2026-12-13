@@ -25,7 +25,7 @@ reg({
     if (!on) return h + (Object.keys(d).length > 1 ? '<p class="mini">Профиль сохранён, но выключен — действуют стандартные значения.</p>' : '') + sec('Загрузить профиль коллег', dpImportUI());
     h += sec('Отделение', `<label class="fld w"><span class="fl">Название (будет в карте и Excel)</span><span class="fi"><input type="text" data-dp="name" value="${esc(d.name || '')}" placeholder="например, ОРИТ № 2, ГКБ № 1"></span></label>` +
       `<div class="grid"><label class="fld"><span class="fl">Начало смены (для баланса)</span><span class="fi"><select data-dp="shiftH">${[6, 7, 8, 9, 10].map(x => `<option value="${x}" ${+(d.shiftH ?? 8) === x ? 'selected' : ''}>${String(x).padStart(2, '0')}:00</option>`).join('')}</select></span></label><label class="fld"><span class="fl">Единицы ЦВД</span><span class="fi"><select data-dp="cvpU">${[['mm', 'мм рт. ст.'], ['cm', 'см вод. ст.'], ['mmw', 'мм вод. ст.']].map(([v, t]) => `<option value="${v}" ${(d.cvpU || 'mm') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></span></label></div>`);
-    h += sec('Вазопрессоры и инотропы: разведение по умолчанию', `<div class="dpt">${Object.entries(DRUGS).map(([id, g]) => `<div class="dpr"><span>${g.t}</span>${dpNum('vaso.' + id + '.mg', fmt(DEPT0['vaso' + id].mg, 2), g.U ? 'ЕД' : 'мг')}<i>в</i>${dpNum('vaso.' + id + '.ml', fmt(DEPT0['vaso' + id].ml), 'мл')}</div>`).join('')}</div><p class="mini">Пусто — стандартное разведение (серым). Для норадреналина — масса тартрата, если в калькуляторе отмечено «тартрат».</p>`);
+    h += sec('Вазопрессоры и инотропы: разведение отделения', `<div class="dpt">${Object.entries(DRUGS).map(([id, g]) => `<div class="dpr"><span>${g.t}</span>${dpNum('vaso.' + id + '.mg', fmt(DEPT0['vaso' + id].mg, 2), g.U ? 'ЕД' : 'мг')}<i>в</i>${dpNum('vaso.' + id + '.ml', fmt(DEPT0['vaso' + id].ml), 'мл')}</div>`).join('')}</div><p class="mini">Заполните количество и итоговый объём, чтобы подставлять разведение кнопкой в калькуляторе. Для норадреналина проверьте, указано ли количество по основанию или по тартрату, и выберите соответствующий режим в калькуляторе.</p>`);
     h += sec('Седация и анальгезия: разведение по умолчанию', `<div class="dpt">${Object.entries(SEDS).map(([id, g]) => `<div class="dpr"><span>${g.t}</span>${dpNum('sed.' + id + '.mg', fmt(DEPT0['sed' + id].mg, 2), 'мг')}<i>в</i>${dpNum('sed.' + id + '.ml', fmt(DEPT0['sed' + id].ml), 'мл')}</div>`).join('')}</div>`);
     h += sec('Инсулин', `<div class="grid"><label class="fld"><span class="fl">Концентрация в шприце</span>${dpNum('insConc', '1', 'ЕД/мл')}</label><label class="fld"><span class="fl">Алгоритм НВИИ по умолчанию</span><span class="fi"><select data-dp="insAlg">${[1, 2, 3, 4].map(x => `<option value="${x}" ${+(d.insAlg || 1) === x ? 'selected' : ''}>Алгоритм ${x}</option>`).join('')}</select></span></label></div><p class="mini">При АКШ, трансплантации, глюкокортикоидах и > 80 ЕД/сут алгоритм 2 выбирается всё равно (по «Алгоритмам» СД).</p>`);
     const hide = d.hide || [];
@@ -43,6 +43,14 @@ A.dpReset = () => dlg('<p>Сбросить профиль отделения? С
 function dpImport(txt) {
   let o; try { o = JSON.parse(txt); } catch (e) { toast('Не удалось прочитать файл'); return; }
   if (!o || o.kind !== 'dept' || !o.dept) { toast('Это не профиль отделения'); return; }
+  const record = x => x && typeof x === 'object' && !Array.isArray(x);
+  if (!record(o.dept) || (o.dept.hide != null && !Array.isArray(o.dept.hide)) ||
+      ['my','myMeds','myInf','myNut','myY'].some(k => o[k] != null && !(Array.isArray(o[k]) && o[k].every(record))) ||
+      (o.myInf || []).some(x => typeof x.n !== 'string' || !isN(x.a) || x.a <= 0 || !isN(x.v) || x.v <= 0 ||
+        !Object.hasOwn(IA,x.au) || !Object.hasOwn(IU,x.u) || IA[x.au][0] !== IU[x.u][1] ||
+        (x.rangeUnit && !Object.hasOwn(IU,x.rangeUnit)) || (x.r != null && !(Array.isArray(x.r) && x.r.every(isN))))) {
+    return toast('Проверьте структуру профиля и единицы инфузий.');
+  }
   dlg(`<h3>Профиль «${esc(o.dept.name || 'без названия')}»</h3><p>Заменить ваши настройки отделения? Свои растворы (${(o.my || []).length}) и препараты (${(o.myMeds || []).length}) из профиля добавятся к вашим. Данные пациентов не изменятся.</p>`, [{ t: 'Отмена', cls: 'ghost' }, { t: 'Загрузить', f: () => {
     S.set.dept = { ...o.dept, on: true }; if (isN(S.set.dept.shiftH)) S.set.shiftH = +S.set.dept.shiftH;
     const merge = (a, b, key) => { const r = [...(a || [])]; for (const x of b || []) if (!r.some(y => key(y) === key(x))) r.push(x); return r; };
@@ -66,9 +74,11 @@ function withAnon(fn) {
   if (!S.set.anon) return fn();
   const p = P(); const keep = { name: p.name, hist: p.hist, bed: p.bed };
   p.name = initials(p.name); p.hist = ''; p.bed = '';
-  try { return fn(); } finally { Object.assign(p, keep); }
+  const logs=Object.values(p.days).filter(d=>d.calcLog).map(d=>[d,d.calcLog]);
+  for(const [d] of logs)delete d.calcLog;
+  try { return fn(); } finally { Object.assign(p, keep); for(const [d,log] of logs)d.calcLog=log; }
 }
-const anonTog = () => `<label class="tog"><input type="checkbox" data-a="anonT" ${S.set.anon ? 'checked' : ''}><span class="tg"></span><span class="tl"><span>Обезличить при выгрузке</span><small>в Excel, PDF, тексте и файле пациента: инициалы вместо ФИО, без № истории и койки. Резервная копия всех пациентов не обезличивается.</small></span></label>`;
+const anonTog = () => `<label class="tog"><input type="checkbox" data-a="anonT" ${S.set.anon ? 'checked' : ''}><span class="tg"></span><span class="tl"><span>Обезличить при выгрузке</span><small>в Excel, PDF, тексте и файле пациента: инициалы вместо ФИО, без № истории и койки. Проверьте свободный текст вручную. Полная резервная копия сохраняет исходные данные всех пациентов.</small></span></label>`;
 A.anonT = b => { S.set.anon = b.checked; save(); render(true); };
 for (const k of ['xlsx', 'pdf', 'copyCard', 'exportOne']) { const f = A[k]; if (f) A[k] = (...a) => withAnon(() => f(...a)); }
 // вставить переключатель в «Карту» и «Перенос»
