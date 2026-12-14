@@ -21,6 +21,29 @@ function wardPressorText() {
 function wardButton(action,label,p,task=null) {
   return `<button type="button" class="btn sm ghost" data-a="${action}" data-patient="${esc(p.id)}" data-id="${esc(task?.id || '')}">${label}</button>`;
 }
+function wardHourRows(now = Date.now()) {
+  const groups = {overdue: [], soon: [], undated: []};
+  for (const p of wardPatients()) for (const t of openWardTasks(p)) {
+    const due = t.due ? new Date(t.due).getTime() : NaN;
+    if (!Number.isFinite(due)) groups.undated.push({p,t,due});
+    else if (due < now) groups.overdue.push({p,t,due});
+    else if (due <= now + 60 * 60 * 1000) groups.soon.push({p,t,due});
+  }
+  for (const key of ['overdue','soon','undated']) groups[key].sort((a,b) =>
+    (key === 'undated' ? 0 : a.due-b.due) || (a.t.createdAt || 0)-(b.t.createdAt || 0));
+  return groups;
+}
+function wardHourContent() {
+  const groups = wardHourRows();
+  return [['overdue','Просрочено'],['soon','В ближайшие 60 минут'],['undated','Без срока']].map(([key,title]) => {
+    const rows = groups[key];
+    return `<section class="wardHourGroup" data-ward-hour-group="${key}"><h4>${title} · ${rows.length}</h4>${rows.length ? rows.map(({p,t,due}) => `<div class="res"><span class="rl"><b>${esc(t.text)}</b><small>${esc(pname(p))}${p.bed && !S.set.anon ? ' · койка '+esc(p.bed) : ''} · ${Number.isFinite(due) ? esc(wardTaskDeadline(t)) : t.due ? 'срок не распознан' : 'срок не указан'}</small></span>${wardButton('wardTaskEdit','Открыть',p,t)}</div>`).join('') : '<p class="mini">Нет задач</p>'}</section>`;
+  }).join('');
+}
+A.wardHourRefresh = () => {
+  const el = $('#ward-hour-content');
+  if (el) el.innerHTML = wardHourContent();
+};
 function wardTaskList(p, tasks) {
   return tasks.map(t=>{
     const overdue = !t.doneAt && t.due && new Date(t.due).getTime() < Date.now();
@@ -275,6 +298,7 @@ reg({
     const ids = wardPatients().map(p=>p.id);
     let h = `<div class="row wrap"><button type="button" class="btn" data-a="handCopy">Скопировать передачу смены</button><a class="btn ghost" href="#diary">Дневник текущего пациента</a><a class="btn ghost" href="#list">Список пациентов</a></div>`;
     h += wardShortcuts();
+    h += sec('Ближайший час', '<p class="mini">Открытые задачи активных пациентов. Назначения в этот список не входят.</p><div id="ward-hour-content">'+wardHourContent()+'</div><button type="button" class="btn sm ghost" data-a="wardHourRefresh">Обновить список</button>');
     h += ids.map(id => withPatient(id, () => {
       const r = ptBrief(); const p = r.p; const flags = [];
       if (r.due.over) flags.push(`<span class="wf bad">просрочено назначений: ${r.due.over}</span>`);
