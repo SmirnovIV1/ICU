@@ -1,5 +1,5 @@
 /* Ядро: хранение, поля, отрисовка, маршрутизация */
-const APP_VER = '1.30-rc.8.3';
+const APP_VER = '1.30-rc.8.4';
 const LS = 'icuref1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -663,6 +663,7 @@ A.dayToday = () => { P().day = today(); save(); render(true); };
 function dlg(html, btns) {
   const d = $('#dlg'); d.innerHTML = `<div class="dbox" role="dialog" aria-modal="true">${html}<div class="dbtn">${btns.map((b, i) => `<button type="button" class="btn ${b.cls || ''}" data-i="${i}">${b.t}</button>`).join('')}</div></div>`;
   d.hidden = false;
-  d.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { const action = btns[+b.dataset.i]; if (action.validate && !action.validate()) return; d.hidden = true; action.f?.(); } else if (e.target === d) d.hidden = true; };
+  const close = () => { d.querySelectorAll('input[type="password"]').forEach(el=>{el.value='';}); d.hidden = true; };
+  d.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { const action = btns[+b.dataset.i]; if (action.validate && !action.validate()) return; close(); action.f?.(); } else if (e.target === d) close(); };
 }
 function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(el._t); el._t = setTimeout(() => el.hidden = true, 2600); }

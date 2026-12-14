@@ -318,10 +318,10 @@ reg({
   sum() { const t = S.set.lastBackup; return t ? 'копия ' + new Date(t).toLocaleDateString('ru-RU') : 'копий не было'; },
   view() {
     const t = S.set.lastBackup;
-    return sec('Сохранить', `<p class="mini">${t ? `Последняя копия: ${new Date(t).toLocaleString('ru-RU')}.` : 'Резервная копия ещё не сохранялась.'} ${S.set.lastClipboardCopy ? 'Последнее копирование в буфер: ' + new Date(S.set.lastClipboardCopy).toLocaleString('ru-RU') + '.' : ''} Файл можно отправить себе в мессенджер, почту, AirDrop или сохранить в «Файлы» / iCloud.</p><div class="row wrap"><button type="button" class="btn" data-a="backup">Все пациенты (.json)</button><button type="button" class="btn ghost" data-a="exportOne">Только «${esc(P().name)}»</button><button type="button" class="btn ghost" data-a="copyJson">Скопировать как текст</button></div>`) +
+    return sec('Сохранить', `<p class="mini">${t ? `Последняя копия: ${new Date(t).toLocaleString('ru-RU')}.` : 'Резервная копия ещё не сохранялась.'} ${S.set.lastClipboardCopy ? 'Последнее копирование в буфер: ' + new Date(S.set.lastClipboardCopy).toLocaleString('ru-RU') + '.' : ''} Защищённый файл можно сохранить в «Файлы». Незащищённые копии содержат данные карт в открытом виде.</p><div class="row wrap"><button type="button" class="btn" data-a="backupEncrypted">Защищённая копия</button><button type="button" class="btn ghost" data-a="backup">Все пациенты без шифрования (.json)</button><button type="button" class="btn ghost" data-a="exportOne">Карта «${esc(P().name)}» без шифрования</button><button type="button" class="btn ghost" data-a="copyJson">Скопировать без шифрования</button></div>`) +
       sec('Загрузить на этом устройстве', `<label class="drop" id="drop"><input type="file" accept=".json,application/json,text/plain" id="restore"><b>Выбрать файл .json</b><span>или перетащите его сюда</span></label><details class="more"><summary>Вставить текст копии (если файл пришёл сообщением)</summary><div><label class="fld w"><span class="fi"><textarea id="pasteJson" rows="4" placeholder="Вставьте сюда текст, начинающийся с {"></textarea></span></label><button type="button" class="btn" data-a="pasteImport">Загрузить из текста</button></div></details>`) +
       sec('Черновики при конфликте вкладок', '<p class="mini">Изменения из устаревшей вкладки сохранены отдельно. Они не заменяют актуальные карты.</p><button type="button" class="btn ghost" data-a="showConflictDrafts">Открыть черновики</button>') +
-      sec('Как перенести', steps(['На старом устройстве: «Все пациенты (.json)» → отправить файл себе.', 'На новом: открыть приложение с экрана «Домой» → этот раздел → «Выбрать файл .json».', 'Совпадающих пациентов можно заменить или сохранить копией — приложение спросит.'])) + `<div id="out"></div>`;
+      sec('Как перенести', steps(['На старом устройстве: выберите «Защищённая копия» и сохраните файл.', 'На новом: открыть приложение с экрана «Домой» → этот раздел → «Выбрать файл .json». Если копия защищена, введите пароль.', 'Совпадающих пациентов можно заменить или сохранить копией — приложение спросит.'])) + `<div id="out"></div>`;
   },
   out() { let s = ''; try { s = (JSON.stringify(S).length / 1024).toFixed(0); } catch (e) { } return `<p class="mini">Сейчас в памяти: ${Object.keys(S.pts).length} пациент(ов), ≈ ${s} КБ.${persistState ? ' Постоянное хранилище: ' + persistState + '.' : ''}</p>`; }
 });
@@ -401,6 +401,7 @@ function importSummary(patient) {
 function importText(txt) {
   let o; try { o = JSON.parse(txt.trim()); } catch (e) { toast('Это не похоже на копию справочника'); return; }
   if (!o || typeof o !== 'object') { toast('Некорректный файл'); return; }
+  if (o.type === BACKUP_ENC) return openProtectedBackup(o,txt.length);
   const pts = o.pts ?? (o.patient && typeof o.patient === 'object' ? { [o.patient.id]: o.patient } : o.id && o.days ? { [o.id]: o } : null);
   if (!pts || typeof pts !== 'object' || Array.isArray(pts)) { toast('В файле нет пациентов'); return; }
   const list = Object.values(pts);
@@ -422,17 +423,23 @@ function importText(txt) {
     return `<section class="card">${label}<p>На устройстве · ${importSummary(local)}</p><p>В файле · ${importSummary(p)}</p>
       <label>Действие <select id="importChoice${i}"><option value="copy">Сохранить отдельной копией</option><option value="keep">Оставить карту устройства</option><option value="replace">Заменить картой из файла</option></select></label></section>`;
   }).join('');
-  dlg('<h3>Сравнение перед загрузкой</h3>' + names,[{t:'Отмена',cls:'ghost'},{t:'Применить',f:()=>{
+  dlg('<h3>Сравнение перед загрузкой</h3>' + names,[{t:'Отмена',cls:'ghost'},{t:'Применить',f:async()=>{
+    const choices=list.map((_,i)=>$('#importChoice'+i)?.value);
     let count = 0;
-    list.forEach((p,i)=>{
-      const action = $('#importChoice'+i)?.value;
-      if (action === 'keep') return;
-      if (action === 'copy') { p.id = uid(); p.name += ' (копия)'; }
-      S.pts[p.id] = p;
-      if (list.length === 1) S.cur = p.id;
-      count++;
+    const saved=await commitState(()=>{
+      const next={...S,pts:{...S.pts}};
+      list.forEach((card,i)=>{
+        const action=choices[i];
+        if (action==='keep') return;
+        const p=action==='copy' ? {...card,id:uid(),name:card.name+' (копия)'} : card;
+        next.pts[p.id]=p;
+        if (list.length===1) next.cur=p.id;
+        count++;
+      });
+      return next;
     });
-    save(); render(); toast('Загружено карт: ' + count);
+    if(!saved) { toast('Не удалось загрузить карты. Данные не изменены.'); return; }
+    render(); toast('Загружено карт: ' + count);
   }}]);
 }
 document.addEventListener('change', e => { if (e.target.id === 'restore' && e.target.files[0]) { e.target.files[0].text().then(importText); e.target.value = ''; } });

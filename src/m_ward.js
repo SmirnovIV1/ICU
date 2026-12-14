@@ -296,7 +296,7 @@ reg({
   sum() { const k = wardPatients().length; return k > 1 ? `пациентов: ${k}` : ''; },
   view() {
     const ids = wardPatients().map(p=>p.id);
-    let h = `<div class="row wrap"><button type="button" class="btn" data-a="handCopy">Скопировать передачу смены</button><a class="btn ghost" href="#diary">Дневник текущего пациента</a><a class="btn ghost" href="#list">Список пациентов</a></div>`;
+    let h = `<div class="row wrap"><button type="button" class="btn" data-a="handCopy">Предпросмотр передачи смены</button><a class="btn ghost" href="#diary">Дневник текущего пациента</a><a class="btn ghost" href="#list">Список пациентов</a></div>`;
     h += wardShortcuts();
     h += sec('Ближайший час', '<p class="mini">Открытые задачи активных пациентов. Назначения в этот список не входят.</p><div id="ward-hour-content">'+wardHourContent()+'</div><button type="button" class="btn sm ghost" data-a="wardHourRefresh">Обновить список</button>');
     h += ids.map(id => withPatient(id, () => {
@@ -314,30 +314,62 @@ reg({
     })).join('');
     if (!ids.length) h += call('На посту нет активных пациентов.','info');
     h += wardArchivePanel();
-    return h + `<p class="mini">Нажмите на пациента, чтобы перейти к его карте. Данные — за выбранные у каждого пациента сутки. ${S.set.anon ? 'Включено обезличивание — в передаче инициалы.' : ''}</p>`;
+    return h + `<p class="mini">Нажмите на пациента, чтобы перейти к его карте. Данные — за выбранные у каждого пациента сутки.</p>`;
   }
 });
-function handText() {
-  return `Передача смены ${dRu(today())} ${hhmm()}\n\n` + wardPatients().map(({id}) => withPatient(id, () => {
+function handText({identity=false,diagnosis=false,tasks=false,notes=false,details=false} = {}) {
+  return `Передача смены ${dRu(today())} ${hhmm()}\n\n` + wardPatients().map(({id},index) => withPatient(id, () => {
     const r = ptBrief(); const p = r.p; const L = [];
-    L.push(`${pname(p)}${p.bed && !S.set.anon ? ', койка ' + p.bed : ''}${r.day ? `, ${r.day}-е сутки` : ''}${p.dx ? ' — ' + p.dx : ''}`);
+    const label = identity ? [initials(p.name || ''), p.bed && !S.set.anon ? 'койка '+p.bed : ''].filter(Boolean).join(', ') : '';
+    L.push(`Пациент ${index+1}${label ? ' · '+label : ''}${r.day ? `, ${r.day}-е сутки` : ''}${diagnosis && p.dx ? ' — '+p.dx : ''}`);
     L.push('Данные за '+dRu(p.day));
     const hemo = [isN(r.mp) ? `САД ${fmt(r.mp)}` : '', r.vp, isN(r.lac) ? `лактат ${fmt(r.lac, 1)}` : ''].filter(Boolean); L.push('Гемодинамика: ' + hemo.join(', '));
-    if (r.vent) L.push(`ИВЛ: ${r.vent}${isN(n('fio2')) ? `, FiO₂ ${fmt(n('fio2'), 2)}%` : ''}${isN(n('v_peep')) ? `, PEEP ${fmt(n('v_peep'))}` : ''}`);
+    if (r.vent) L.push(`ИВЛ${details ? ': '+r.vent : ''}${isN(n('fio2')) ? `, FiO₂ ${fmt(n('fio2'), 2)}%` : ''}${isN(n('v_peep')) ? `, PEEP ${fmt(n('v_peep'))}` : ''}`);
     L.push(`Баланс за смену ${r.b.in || r.b.out ? sgn(r.b.bal) + ' мл (' + balWord(r.b.bal) + ')' : '—'}, кумулятивный ${isN(r.c.cum) ? sgn(r.c.cum) + ' мл (' + balWord(r.c.cum) + ')' : '—'}${r.b.uo ? `, диурез ${fmt(r.b.uo)} мл` : ''}`);
     if (r.sofa) L.push(r.sofa);
-    if (r.abx.length) L.push('АБТ: ' + r.abx.map(m => `${m.name} (${mDay(m)}-е сут)`).join(', '));
-    if (r.pend.length) L.push('Ждём посевы: ' + r.pend.map(x => `${x.mat} от ${dShort(x.d)}`).join(', '));
+    if (r.abx.length) L.push(details ? 'АБТ: ' + r.abx.map(m => `${m.name} (${mDay(m)}-е сут)`).join(', ') : 'АБТ: назначений ' + r.abx.length);
+    if (r.pend.length) L.push('Ждём посевы: ' + (details ? r.pend.map(x => `${x.mat} от ${dShort(x.d)}`).join(', ') : r.pend.length));
     if (r.due.over) L.push(`Не отмечено назначений: ${r.due.over}`);
     if (r.lw.length) L.push('Катетеры: ' + r.lw.map(([l, w]) => `${(LINES[l.ty] || {}).t} — ${w[0]}`).join('; '));
-    for (const task of openWardTasks(p)) L.push('Задача · '+wardTaskDeadline(task)+' · '+task.text);
+    const open = openWardTasks(p);
+    if (tasks) for (const task of open) L.push('Задача · '+wardTaskDeadline(task)+' · '+task.text);
+    else if (open.length) L.push('Открытых задач: '+open.length);
     const edition = D().wardShift?.at(-1);
     if (edition) L.push('Закрытая смена · редакция '+D().wardShift.length+' · '+new Date(edition.at).toLocaleString('ru-RU'));
-    const nt = get('note'); if (nt) L.push('Заметки: ' + nt);
+    const nt = get('note'); if (notes && nt) L.push('Заметки: ' + nt);
     return L.map((x, i) => (i ? '  ' : '') + x).join('\n');
   })).join('\n\n');
 }
-A.handCopy = async () => { const t = handText(); try { await navigator.clipboard.writeText(t); toast('Передача смены скопирована'); } catch (e) { dlg(`<h3>Передача смены</h3><textarea rows="14" style="width:100%">${esc(t)}</textarea>`, [{ t: 'Закрыть' }]); } };
+A.handCopy = () => {
+  const cards = wardPatients();
+  if (!cards.length) { toast('Нет активных пациентов для передачи'); return; }
+  const older = cards.map((p,i)=>({p,i})).filter(({p})=>p.day && p.day < today());
+  const opts = [['identity', S.set.anon ? 'Инициалы' : 'Инициалы и койка'],['diagnosis','Диагноз'],
+    ['tasks','Текст задач'],['notes','Заметки'],['details','Названия препаратов, посевов и режим ИВЛ']];
+  const dates = older.length ? call('Проверьте даты: прошлые сутки выбраны у '+older.map(({p,i})=>
+    'пациента '+(i+1)+' ('+esc(dRu(p.day))+')').join(', ')+'. Даты не менялись.', 'warn') : '';
+  dlg(`<h3>Предпросмотр передачи смены</h3>${dates}<p class="mini">Номера соответствуют порядку на посту. Даже без имени текст не обязательно анонимен. Перед копированием проверьте его целиком.</p>
+    <fieldset><legend>Включить дополнительно</legend>${opts.map(([key,label])=>`<label class="fld wide"><span><input type="checkbox" data-handoff-opt="${key}"> ${label}</span></label>`).join('')}</fieldset>
+    <label class="fld wide"><span class="fl">Текст для копирования</span><textarea id="wardHandoffPreview" class="ta" rows="10" readonly></textarea></label>
+    <p id="wardHandoffCopyError" class="call warn" hidden role="status">Автоматическое копирование недоступно. Выделите текст и скопируйте вручную.</p>`, [
+    {t:'Отмена',cls:'ghost'}, {t:'Скопировать',f:async()=>{
+      const field = $('#wardHandoffPreview');
+      try { await navigator.clipboard.writeText(field.value); toast('Передача смены скопирована'); }
+      catch {
+        if ($('#wardHandoffPreview')!==field) return;
+        $('#dlg').hidden=false;
+        $('#wardHandoffCopyError').hidden=false;
+        field.focus(); field.select();
+      }
+    }}
+  ]);
+  const update = () => {
+    const values=Object.fromEntries(Array.from($('#dlg').querySelectorAll('[data-handoff-opt]'),el=>[el.dataset.handoffOpt,el.checked]));
+    $('#wardHandoffPreview').value=handText(values);
+  };
+  $('#dlg').querySelectorAll('[data-handoff-opt]').forEach(el=>el.addEventListener('change',update));
+  update();
+};
 
 /* ---------- дневник за сутки ---------- */
 function cultureAtDay(c, day) {

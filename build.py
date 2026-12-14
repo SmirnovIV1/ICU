@@ -5,7 +5,7 @@ from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, 'src')
-JS = ['calc.js', 'core.js', 'm_patient.js', 'm_scores.js', 'm_fluids.js', 'm_lytes.js', 'm_blood.js', 'm_hemo.js', 'm_prev.js', 'm_lines.js', 'm_card.js', 'm_more.js', 'm_obs.js', 'm_extra.js', 'm_dm.js', 'm_chart.js', 'm_quick.js', 'm_crit.js', 'm_medguide.js', 'm_meds.js', 'm_dept.js', 'm_help.js', 'm_abguide.js', 'm_abx.js', 'm_ward.js', 'm_infc.js', 'm_crrt.js', 'm_nutr2.js', 'm_round.js', 'm_cpr.js', 'm_trf.js', 'm_dx.js', 'm_safe.js', 'm_route.js', 'm_ysite.js', 'm_limb.js', 'm_ux.js', 'm_find.js', 'm_work.js', 'print_font.js', 'm_duplex.js']
+JS = ['calc.js', 'core.js', 'm_patient.js', 'm_scores.js', 'm_fluids.js', 'm_lytes.js', 'm_blood.js', 'm_hemo.js', 'm_prev.js', 'm_lines.js', 'm_card.js', 'm_more.js', 'm_backup.js', 'm_obs.js', 'm_extra.js', 'm_dm.js', 'm_chart.js', 'm_quick.js', 'm_crit.js', 'm_medguide.js', 'm_meds.js', 'm_dept.js', 'm_help.js', 'm_abguide.js', 'm_abx.js', 'm_ward.js', 'm_infc.js', 'm_crrt.js', 'm_nutr2.js', 'm_round.js', 'm_cpr.js', 'm_trf.js', 'm_dx.js', 'm_safe.js', 'm_route.js', 'm_ysite.js', 'm_limb.js', 'm_ux.js', 'm_find.js', 'm_work.js', 'print_font.js', 'm_duplex.js']
 
 def rd(f): return open(os.path.join(SRC, f), encoding='utf-8').read()
 
