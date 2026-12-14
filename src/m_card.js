@@ -122,7 +122,37 @@ reg({
 });
 A.pick = b => { S.cur = b.dataset.id; save(); location.hash = '#home'; go('home'); };
 A.padd = () => { const p = newPatient(Object.keys(S.pts).length + 1); S.pts[p.id] = p; S.cur = p.id; save(); location.hash = '#pt'; go('pt'); };
-A.pdel = b => { const p = S.pts[b.dataset.id]; dlg(`<p>Удалить карту «${esc(p.name)}» со всеми сутками? Это нельзя отменить.</p>`, [{ t: 'Отмена', cls: 'ghost' }, { t: 'Удалить', cls: 'danger', f: () => { delete S.pts[p.id]; if (S.cur === p.id) S.cur = null; boot(); save(); render(); } }]); };
+A.pdel = b => {
+  const id = b.dataset.id;
+  const p = Object.hasOwn(S.pts, id) ? S.pts[id] : null;
+  if (!p) return;
+  dlg(`<p>Удалить карту «${esc(p.name)}» со всеми сутками? Это нельзя отменить.</p>`, [
+    { t: 'Отмена', cls: 'ghost' },
+    { t: 'Удалить', cls: 'danger', f: () => {
+      if (realCards || storageReadFailed || S.pts[id] !== p) {
+        toast('Не удалось удалить карту. Данные не изменены.');
+        return;
+      }
+      const next = { ...S, pts: { ...S.pts } };
+      delete next.pts[id];
+      ensureCurrentPatient(next);
+      try {
+        localStorage.setItem(LS, JSON.stringify(next));
+      } catch {
+        toast('Не удалось сохранить удаление. Карта не удалена.');
+        return;
+      }
+      // Commit only after the new list is stored; boot() would reload the old list.
+      clearTimeout(saveT);
+      S = next;
+      dirty = false;
+      const banner = $('#saveProblem');
+      if (banner) banner.hidden = true;
+      render();
+      toast('Карта удалена');
+    } }
+  ]);
+};
 
 reg({
   id: 'about', g: '', t: 'О справочнике',

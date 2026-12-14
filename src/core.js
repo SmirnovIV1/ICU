@@ -1,5 +1,5 @@
 /* Ядро: хранение, поля, отрисовка, маршрутизация */
-const APP_VER = '1.30-rc.8';
+const APP_VER = '1.30-rc.8.1';
 const LS = 'icuref1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -43,9 +43,16 @@ function load() {
 function boot() {
   S = load() || { pts: {}, cur: null, set: {} };
   if (typeof applyDept === 'function') applyDept();
-  if (!S.cur || !S.pts[S.cur]) {
-    const ids = Object.keys(S.pts);
-    if (ids.length) S.cur = ids[0]; else { const p = newPatient(1); S.pts[p.id] = p; S.cur = p.id; }
+  ensureCurrentPatient(S);
+}
+function ensureCurrentPatient(state) {
+  if (state.cur && Object.hasOwn(state.pts, state.cur)) return;
+  const ids = Object.keys(state.pts);
+  if (ids.length) state.cur = ids[0];
+  else {
+    const p = newPatient(1);
+    state.pts[p.id] = p;
+    state.cur = p.id;
   }
 }
 let saveT;
