@@ -575,14 +575,16 @@ with TemporaryDirectory() as tmp, sync_playwright() as pw:
     page.locator('#dlg').get_by_text('Закрыть',exact=True).click()
     page.evaluate("location.hash='ward'")
     page.locator('[data-a="handCopy"]').click()
-    assert 'Т.П.' in page.locator('#dlg textarea').input_value()
-    assert 'Тестовый Пациент' not in page.locator('#dlg textarea').input_value()
-    page.locator('#dlg').get_by_text('Закрыть',exact=True).click()
+    assert 'Т.П.' not in page.locator('#wardHandoffPreview').input_value()
+    page.locator('[data-handoff-opt="identity"]').check()
+    assert 'Т.П.' in page.locator('#wardHandoffPreview').input_value()
+    assert 'Тестовый Пациент' not in page.locator('#wardHandoffPreview').input_value()
+    page.locator('#dlg').get_by_text('Отмена',exact=True).click()
 
     print('OK: Excel, print layout and anonymized copy',flush=True)
     page.evaluate("location.hash='sync'")
     with page.expect_download() as backup:
-        page.get_by_role('button',name='Все пациенты (.json)',exact=True).click()
+        page.get_by_role('button',name='Все пациенты без шифрования (.json)',exact=True).click()
     new_backup = json.loads(backup.value.path().read_text())
     assert new_backup['v'] == '1.30-rc.8'
     for fixture in ({'app':'icu-ref','v':'1.29','type':'backup','pts':legacy},new_backup):

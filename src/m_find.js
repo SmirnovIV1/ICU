@@ -192,8 +192,8 @@ function toolKeys(name){
 }
 function rememberTool(key){
   if(!toolRow(key))return;
+  // Navigating must not advance the patient database version in another tab.
   S.set.recentTools=[key,...toolKeys('recentTools').filter(k=>k!==key)].slice(0,8);
-  save();
 }
 document.addEventListener('click',e=>{
   const tab=e.target.closest('[data-seg="sc2_t"]');

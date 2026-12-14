@@ -128,26 +128,22 @@ A.pdel = b => {
   if (!p) return;
   dlg(`<p>Удалить карту «${esc(p.name)}» со всеми сутками? Это нельзя отменить.</p>`, [
     { t: 'Отмена', cls: 'ghost' },
-    { t: 'Удалить', cls: 'danger', f: () => {
-      if (realCards || storageReadFailed || S.pts[id] !== p) {
+    { t: 'Удалить', cls: 'danger', f: async () => {
+      if (S.pts[id] !== p || realCards || storageReadFailed) {
         toast('Не удалось удалить карту. Данные не изменены.');
         return;
       }
-      const next = { ...S, pts: { ...S.pts } };
-      delete next.pts[id];
-      ensureCurrentPatient(next);
-      try {
-        localStorage.setItem(LS, JSON.stringify(next));
-      } catch {
-        toast('Не удалось сохранить удаление. Карта не удалена.');
+      const saved = await commitState(() => {
+        if (S.pts[id] !== p) return null;
+        const next = { ...S, pts: { ...S.pts } };
+        delete next.pts[id];
+        ensureCurrentPatient(next);
+        return next;
+      });
+      if (!saved) {
+        toast(writeConflict ? 'Карта не удалена: список изменён в другой вкладке.' : 'Не удалось сохранить удаление. Карта не удалена.');
         return;
       }
-      // Commit only after the new list is stored; boot() would reload the old list.
-      clearTimeout(saveT);
-      S = next;
-      dirty = false;
-      const banner = $('#saveProblem');
-      if (banner) banner.hidden = true;
       render();
       toast('Карта удалена');
     } }

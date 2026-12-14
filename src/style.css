@@ -286,7 +286,7 @@ input,select,textarea{font-size:16px}
 @media (pointer:coarse){input,select,textarea{font-size:16px!important}}
 
 input[aria-invalid="true"]{outline:2px solid var(--bad)}
-#saveProblem:not([hidden]){position:sticky;top:0;z-index:25;margin:0}
+#saveProblem:not([hidden]),#writeConflict:not([hidden]){position:sticky;top:0;z-index:25;margin:0}
 
 /* Навигация и каталог */
 .finderIcon{color:var(--acc);flex:none}
@@ -359,7 +359,7 @@ details.extraPanel{border-radius:var(--r);border:1px solid var(--line);backgroun
 .ageWarn{color:var(--warn)!important;font-weight:600}
 .logText{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .trendBtn{margin:0 0 10px}
-@media print{body{margin:0!important;padding:0!important}#printArea{margin:0!important;padding:0!important}#saveProblem{display:none!important}}
+@media print{body{margin:0!important;padding:0!important}#printArea{margin:0!important;padding:0!important}#saveProblem,#writeConflict{display:none!important}}
 .drugChoice{width:100%;text-align:left;cursor:pointer}
 
 /* Перенос длинных результатов и подписей без прокрутки всей страницы. */
@@ -370,3 +370,6 @@ details.extraPanel{border-radius:var(--r);border:1px solid var(--line);backgroun
   :root[data-theme=dark]{--bg:#0c1213;--card:#141c1e;--ink:#e7eeee;--mut:#93a3a5;--line:#253133;--acc:#45c2b8;--acc2:#16302f;--accInk:#062120;--ok:#4fcf91;--okb:#132a20;--warn:#f0b04a;--warnb:#2d2410;--bad:#ff8a80;--badb:#341716;--info:#8cc2ef;--infob:#14212d}
   @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0c1213;--card:#141c1e;--ink:#e7eeee;--mut:#93a3a5;--line:#253133;--acc:#45c2b8;--acc2:#16302f;--accInk:#062120;--ok:#4fcf91;--okb:#132a20;--warn:#f0b04a;--warnb:#2d2410;--bad:#ff8a80;--badb:#341716;--info:#8cc2ef;--infob:#14212d}}
 }
+
+/* Общая очередь задач поста */
+.wardHourGroup + .wardHourGroup{margin-top:14px}.wardHourGroup h4{margin:8px 0}.wardHourGroup .rl{min-width:0;overflow-wrap:anywhere}.wardHourGroup .rl>b,.wardHourGroup .rl>small{display:block}.wardHourGroup .btn{flex-shrink:0}

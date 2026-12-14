@@ -298,7 +298,7 @@ input,select,textarea{font-size:16px}
 @media (pointer:coarse){input,select,textarea{font-size:16px!important}}
 
 input[aria-invalid="true"]{outline:2px solid var(--bad)}
-#saveProblem:not([hidden]){position:sticky;top:0;z-index:25;margin:0}
+#saveProblem:not([hidden]),#writeConflict:not([hidden]){position:sticky;top:0;z-index:25;margin:0}
 
 /* Навигация и каталог */
 .finderIcon{color:var(--acc);flex:none}
@@ -371,7 +371,7 @@ details.extraPanel{border-radius:var(--r);border:1px solid var(--line);backgroun
 .ageWarn{color:var(--warn)!important;font-weight:600}
 .logText{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .trendBtn{margin:0 0 10px}
-@media print{body{margin:0!important;padding:0!important}#printArea{margin:0!important;padding:0!important}#saveProblem{display:none!important}}
+@media print{body{margin:0!important;padding:0!important}#printArea{margin:0!important;padding:0!important}#saveProblem,#writeConflict{display:none!important}}
 .drugChoice{width:100%;text-align:left;cursor:pointer}
 
 /* Перенос длинных результатов и подписей без прокрутки всей страницы. */
@@ -382,6 +382,9 @@ details.extraPanel{border-radius:var(--r);border:1px solid var(--line);backgroun
   :root[data-theme=dark]{--bg:#0c1213;--card:#141c1e;--ink:#e7eeee;--mut:#93a3a5;--line:#253133;--acc:#45c2b8;--acc2:#16302f;--accInk:#062120;--ok:#4fcf91;--okb:#132a20;--warn:#f0b04a;--warnb:#2d2410;--bad:#ff8a80;--badb:#341716;--info:#8cc2ef;--infob:#14212d}
   @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0c1213;--card:#141c1e;--ink:#e7eeee;--mut:#93a3a5;--line:#253133;--acc:#45c2b8;--acc2:#16302f;--accInk:#062120;--ok:#4fcf91;--okb:#132a20;--warn:#f0b04a;--warnb:#2d2410;--bad:#ff8a80;--badb:#341716;--info:#8cc2ef;--infob:#14212d}}
 }
+
+/* Общая очередь задач поста */
+.wardHourGroup + .wardHourGroup{margin-top:14px}.wardHourGroup h4{margin:8px 0}.wardHourGroup .rl{min-width:0;overflow-wrap:anywhere}.wardHourGroup .rl>b,.wardHourGroup .rl>small{display:block}.wardHourGroup .btn{flex-shrink:0}
 </style>
 </head>
 <body>
@@ -396,6 +399,13 @@ details.extraPanel{border-radius:var(--r);border:1px solid var(--line);backgroun
   </div>
 </header>
 <aside id="saveProblem" class="call bad" hidden role="alert"><b>Изменения не сохранены на устройстве.</b> <button class="btn sm" data-a="retrySave">Повторить</button> <button class="btn sm" data-a="backup">Скачать текущие карты</button></aside>
+<aside id="writeConflict" class="call warn" hidden role="alert">
+  <b>Карты в другой вкладке изменились. Эта вкладка не перезапишет их.</b>
+  <span></span>
+  <button type="button" class="btn sm" data-a="showConflictDrafts">Черновики</button>
+  <button type="button" class="btn sm" data-a="exportCurrentDraft">Скачать черновик этой вкладки</button>
+  <button type="button" class="btn sm" data-a="conflictReload">Открыть актуальные карты</button>
+</aside>
 <main id="main"><p>Загрузка…</p></main>
 <nav id="nav" aria-label="Основные разделы">
   <a href="#home" data-v="home"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Разделы</a>
@@ -733,7 +743,7 @@ const C = (() => {
 
 
 /* Ядро: хранение, поля, отрисовка, маршрутизация */
-const APP_VER = '1.30-rc.8.1';
+const APP_VER = '1.30-rc.8.4';
 const LS = 'icuref1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -754,10 +764,14 @@ function newPatient(n) {
   return { id, events: [], hand: {}, name: 'Пациент ' + n, bed: '', hist: '', sex: 'm', age: null, height: null, weight: null, admit: today(), dx: '', crBase: null, apttN: null, flags: {}, day: today(), days: {}, lines: [] };
 }
 let storageReadFailed = false;
+let storedRaw = null;
+let writeConflict = false;
+let conflictDraftKey;
+const DRAFT_PREFIX = LS + ':conflict:';
 function load() {
   if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(LS);
+    const raw = storedRaw = localStorage.getItem(LS);
     if (raw == null || raw === '') return null;
     const s = JSON.parse(raw);
     if (s && s.pts && typeof s.pts === 'object' && !Array.isArray(s.pts) &&
@@ -791,17 +805,76 @@ function ensureCurrentPatient(state) {
 }
 let saveT;
 let dirty = false;
+function makeConflictDraft() {
+  const prior = JSON.parse(storedRaw || '{}').pts || {};
+  const cards = Object.fromEntries(Object.entries(S.pts).filter(([id, p]) =>
+    JSON.stringify(prior[id]) !== JSON.stringify(p)));
+  // Intentionally not an importable patient backup; review and transfer manually.
+  return { type: 'icu-conflict-draft', version: 1, at: new Date().toISOString(), cards };
+}
+function preserveConflictDraft() {
+  try {
+    const draft = makeConflictDraft();
+    if (!Object.keys(draft.cards).length) return 'empty';
+    conflictDraftKey ||= DRAFT_PREFIX + Date.now().toString(36) + '-' + uid();
+    localStorage.setItem(conflictDraftKey, JSON.stringify(draft));
+    return 'saved';
+  } catch { return 'failed'; }
+}
+function showWriteConflict() {
+  writeConflict = true;
+  const result = preserveConflictDraft();
+  const banner = document.getElementById('writeConflict');
+  if (banner) {
+    banner.hidden = false;
+    const message = banner.querySelector('span');
+    if (message) message.textContent = result === 'saved'
+      ? 'Локальные правки сохранены отдельно в «Черновиках».'
+      : result === 'empty' ? 'Изменений в картах для черновика нет.'
+      : 'Не удалось сохранить черновик. Не закрывайте вкладку; скачайте черновик этой вкладки, прежде чем обновлять.';
+    const reload = banner.querySelector('[data-a="conflictReload"]');
+    if (reload) reload.disabled = result === 'failed';
+  }
+  return false;
+}
+function saveWarning() {
+  const banner = document.getElementById('saveProblem');
+  if (banner) banner.hidden = false;
+  return false;
+}
+function commitState(makeNext) {
+  const commit = () => {
+    if (realCards || storageReadFailed) return false;
+    try {
+      // Read and write under the same lock in browsers that provide Web Locks.
+      const raw = localStorage.getItem(LS);
+      if (writeConflict || raw !== storedRaw) return showWriteConflict();
+      const next = makeNext();
+      if (!next) return false;
+      if (JSON.stringify(next) !== raw) {
+        const updated = { ...next, _rev: Date.now().toString(36) + '-' + uid() };
+        const encoded = JSON.stringify(updated);
+        localStorage.setItem(LS, encoded);
+        storedRaw = encoded;
+        S = updated;
+      } else {
+        S = next;
+      }
+      dirty = false;
+      const banner = document.getElementById('saveProblem');
+      if (banner) banner.hidden = true;
+      return true;
+    } catch { return saveWarning(); }
+  };
+  try {
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request(LS + ':write', commit).catch(saveWarning) : Promise.resolve(commit());
+  } catch { return Promise.resolve(saveWarning()); }
+}
 function flushSave() {
   clearTimeout(saveT);
-  if (realCards || storageReadFailed || !dirty) return;
-  const banner = document.getElementById('saveProblem');
-  try {
-    localStorage.setItem(LS, JSON.stringify(S));
-    dirty = false;
-    if (banner) banner.hidden = true;
-  } catch {
-    if (banner) banner.hidden = false;
-  }
+  if (realCards || storageReadFailed || !dirty) return Promise.resolve(false);
+  return commitState(() => dirty ? S : null);
 }
 function save() {
   if(realCards)return;
@@ -812,7 +885,7 @@ function save() {
 function finishInput() {
   const el = document.activeElement;
   if (el?.matches('input, textarea')) el.blur();
-  flushSave();
+  return flushSave();
 }
 window.addEventListener('pagehide', finishInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) finishInput(); });
@@ -1154,7 +1227,14 @@ const activeLine = (...ty) => P().lines.some(l => !l.out && ty.includes(l.ty));
 const MODS = [], MI = {};
 function reg(m) { MODS.push(m); MI[m.id] = m; }
 const GROUPS = ['Пациент', 'Шкалы', 'Питание', 'Инфузия и баланс', 'Электролиты и КОС', 'Диабет и глюкоза', 'Кровь', 'Гемодинамика', 'Профилактика', 'Антибиотики', 'Катетеры и карта'];
-const A = { retrySave: flushSave }; // действия по data-a
+const A = {
+  retrySave: flushSave,
+  conflictReload: async () => {
+    await finishInput();
+    if (preserveConflictDraft() === 'failed') { showWriteConflict(); return; }
+    location.reload();
+  }
+}; // действия по data-a
 
 /* ---------- баланс (нужен ядру) ---------- */
 const BAL_IN = [['inf', 'Инфузия'], ['drug', 'Препараты в разведении'], ['en', 'Энтерально в зонд'], ['po', 'Per os'], ['pn', 'Парентеральное питание'], ['blood', 'Кровь и компоненты'], ['oth', 'Другое']];
@@ -1327,7 +1407,8 @@ A.dayToday = () => { P().day = today(); save(); render(true); };
 function dlg(html, btns) {
   const d = $('#dlg'); d.innerHTML = `<div class="dbox" role="dialog" aria-modal="true">${html}<div class="dbtn">${btns.map((b, i) => `<button type="button" class="btn ${b.cls || ''}" data-i="${i}">${b.t}</button>`).join('')}</div></div>`;
   d.hidden = false;
-  d.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { const action = btns[+b.dataset.i]; if (action.validate && !action.validate()) return; d.hidden = true; action.f?.(); } else if (e.target === d) d.hidden = true; };
+  const close = () => { d.querySelectorAll('input[type="password"]').forEach(el=>{el.value='';}); d.hidden = true; };
+  d.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { const action = btns[+b.dataset.i]; if (action.validate && !action.validate()) return; close(); action.f?.(); } else if (e.target === d) close(); };
 }
 function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(el._t); el._t = setTimeout(() => el.hidden = true, 2600); }
 
@@ -3783,26 +3864,22 @@ A.pdel = b => {
   if (!p) return;
   dlg(`<p>Удалить карту «${esc(p.name)}» со всеми сутками? Это нельзя отменить.</p>`, [
     { t: 'Отмена', cls: 'ghost' },
-    { t: 'Удалить', cls: 'danger', f: () => {
-      if (realCards || storageReadFailed || S.pts[id] !== p) {
+    { t: 'Удалить', cls: 'danger', f: async () => {
+      if (S.pts[id] !== p || realCards || storageReadFailed) {
         toast('Не удалось удалить карту. Данные не изменены.');
         return;
       }
-      const next = { ...S, pts: { ...S.pts } };
-      delete next.pts[id];
-      ensureCurrentPatient(next);
-      try {
-        localStorage.setItem(LS, JSON.stringify(next));
-      } catch {
-        toast('Не удалось сохранить удаление. Карта не удалена.');
+      const saved = await commitState(() => {
+        if (S.pts[id] !== p) return null;
+        const next = { ...S, pts: { ...S.pts } };
+        delete next.pts[id];
+        ensureCurrentPatient(next);
+        return next;
+      });
+      if (!saved) {
+        toast(writeConflict ? 'Карта не удалена: список изменён в другой вкладке.' : 'Не удалось сохранить удаление. Карта не удалена.');
         return;
       }
-      // Commit only after the new list is stored; boot() would reload the old list.
-      clearTimeout(saveT);
-      S = next;
-      dirty = false;
-      const banner = $('#saveProblem');
-      if (banner) banner.hidden = true;
       render();
       toast('Карта удалена');
     } }
@@ -4139,9 +4216,10 @@ reg({
   sum() { const t = S.set.lastBackup; return t ? 'копия ' + new Date(t).toLocaleDateString('ru-RU') : 'копий не было'; },
   view() {
     const t = S.set.lastBackup;
-    return sec('Сохранить', `<p class="mini">${t ? `Последняя копия: ${new Date(t).toLocaleString('ru-RU')}.` : 'Резервная копия ещё не сохранялась.'} ${S.set.lastClipboardCopy ? 'Последнее копирование в буфер: ' + new Date(S.set.lastClipboardCopy).toLocaleString('ru-RU') + '.' : ''} Файл можно отправить себе в мессенджер, почту, AirDrop или сохранить в «Файлы» / iCloud.</p><div class="row wrap"><button type="button" class="btn" data-a="backup">Все пациенты (.json)</button><button type="button" class="btn ghost" data-a="exportOne">Только «${esc(P().name)}»</button><button type="button" class="btn ghost" data-a="copyJson">Скопировать как текст</button></div>`) +
+    return sec('Сохранить', `<p class="mini">${t ? `Последняя копия: ${new Date(t).toLocaleString('ru-RU')}.` : 'Резервная копия ещё не сохранялась.'} ${S.set.lastClipboardCopy ? 'Последнее копирование в буфер: ' + new Date(S.set.lastClipboardCopy).toLocaleString('ru-RU') + '.' : ''} Защищённый файл можно сохранить в «Файлы». Незащищённые копии содержат данные карт в открытом виде.</p><div class="row wrap"><button type="button" class="btn" data-a="backupEncrypted">Защищённая копия</button><button type="button" class="btn ghost" data-a="backup">Все пациенты без шифрования (.json)</button><button type="button" class="btn ghost" data-a="exportOne">Карта «${esc(P().name)}» без шифрования</button><button type="button" class="btn ghost" data-a="copyJson">Скопировать без шифрования</button></div>`) +
       sec('Загрузить на этом устройстве', `<label class="drop" id="drop"><input type="file" accept=".json,application/json,text/plain" id="restore"><b>Выбрать файл .json</b><span>или перетащите его сюда</span></label><details class="more"><summary>Вставить текст копии (если файл пришёл сообщением)</summary><div><label class="fld w"><span class="fi"><textarea id="pasteJson" rows="4" placeholder="Вставьте сюда текст, начинающийся с {"></textarea></span></label><button type="button" class="btn" data-a="pasteImport">Загрузить из текста</button></div></details>`) +
-      sec('Как перенести', steps(['На старом устройстве: «Все пациенты (.json)» → отправить файл себе.', 'На новом: открыть приложение с экрана «Домой» → этот раздел → «Выбрать файл .json».', 'Совпадающих пациентов можно заменить или сохранить копией — приложение спросит.'])) + `<div id="out"></div>`;
+      sec('Черновики при конфликте вкладок', '<p class="mini">Изменения из устаревшей вкладки сохранены отдельно. Они не заменяют актуальные карты.</p><button type="button" class="btn ghost" data-a="showConflictDrafts">Открыть черновики</button>') +
+      sec('Как перенести', steps(['На старом устройстве: выберите «Защищённая копия» и сохраните файл.', 'На новом: открыть приложение с экрана «Домой» → этот раздел → «Выбрать файл .json». Если копия защищена, введите пароль.', 'Совпадающих пациентов можно заменить или сохранить копией — приложение спросит.'])) + `<div id="out"></div>`;
   },
   out() { let s = ''; try { s = (JSON.stringify(S).length / 1024).toFixed(0); } catch (e) { } return `<p class="mini">Сейчас в памяти: ${Object.keys(S.pts).length} пациент(ов), ≈ ${s} КБ.${persistState ? ' Постоянное хранилище: ' + persistState + '.' : ''}</p>`; }
 });
@@ -4151,6 +4229,52 @@ A.backup = async () => { const saved = await saveFile(new Blob([pack('backup', {
 A.exportOne = () => saveFile(new Blob([pack('patient', { patient: P() })], { type: 'application/json' }), `orit-${(P().name || 'pacient').replace(/[^\p{L}\p{N}]+/gu, '_')}-${today()}.json`);
 A.copyJson = async () => { const t = pack('backup', { pts: S.pts }); try { await navigator.clipboard.writeText(t); S.set.lastClipboardCopy = Date.now(); save(); toast('Скопировано — вставьте в сообщение себе'); } catch (e) { dlg(`<p>Скопируйте текст вручную:</p><textarea class="ta" rows="8">${esc(t)}</textarea>`, [{ t: 'Закрыть' }]); } };
 A.pasteImport = () => importText($('#pasteJson').value);
+function readConflictDraft(key) {
+  if (!key?.startsWith(DRAFT_PREFIX)) return null;
+  try {
+    const draft = JSON.parse(localStorage.getItem(key));
+    return draft?.type === 'icu-conflict-draft' && draft.cards ? draft : null;
+  } catch { return null; }
+}
+const exportConflictDraft = draft => saveFile(
+  new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' }),
+  'orit-chernovik-' + draft.at.replace(/[^0-9T]/g, '-') + '.json'
+);
+A.exportCurrentDraft = () => {
+  const draft = makeConflictDraft();
+  if (!Object.keys(draft.cards).length) return toast('В этой вкладке нет черновика карт');
+  return exportConflictDraft(draft);
+};
+A.showConflictDrafts = () => {
+  const drafts = [];
+  try {
+    for (let i=0; i<localStorage.length; i++) {
+      const key=localStorage.key(i), draft=readConflictDraft(key);
+      if (draft) drafts.push({key,draft});
+    }
+  } catch {
+    return toast('Не удалось прочитать локальные черновики');
+  }
+  drafts.sort((a,b) => String(b.draft.at).localeCompare(String(a.draft.at)));
+  const rows = drafts.map(({key,draft}) => `<div class="row wrap"><span>${esc(new Date(draft.at).toLocaleString('ru-RU'))} · карт: ${Object.keys(draft.cards).length}</span> <button type="button" class="btn sm" data-a="viewConflictDraft" data-id="${esc(key)}">Просмотреть</button></div>`).join('');
+  dlg('<h3>Черновики из других вкладок</h3><p>Хранятся на устройстве без шифрования. Сравните с актуальной картой и перенесите нужные сведения вручную.</p>' + (rows || '<p>Черновиков пока нет.</p>'), [{ t: 'Закрыть' }]);
+};
+A.viewConflictDraft = b => {
+  const key=b.dataset.id, draft=readConflictDraft(key);
+  if (!draft) return A.showConflictDrafts();
+  const names = Object.values(draft.cards).map(p=>esc(p.name || 'Карта')).join(', ');
+  dlg(`<h3>Черновик, не актуальная карта</h3><p>${names}</p><textarea class="ta" rows="10" readonly aria-label="Содержимое черновика">${esc(JSON.stringify(draft.cards, null, 2))}</textarea>`, [
+    {t:'К списку',f:A.showConflictDrafts},
+    {t:'Скачать',f:()=>exportConflictDraft(draft)},
+    {t:'Удалить черновик',cls:'danger',f:()=>dlg('<p>Удалить только этот черновик? Актуальные карты не изменятся.</p>',[
+      {t:'Отмена',f:A.showConflictDrafts},
+      {t:'Удалить',cls:'danger',f:()=>{
+        try { localStorage.removeItem(key); } catch { toast('Не удалось удалить черновик'); }
+        A.showConflictDrafts();
+      }}
+    ])}
+  ]);
+};
 function importSummary(patient) {
   const days = Object.entries(patient.days);
   let measure = '', given = '';
@@ -4175,6 +4299,7 @@ function importSummary(patient) {
 function importText(txt) {
   let o; try { o = JSON.parse(txt.trim()); } catch (e) { toast('Это не похоже на копию справочника'); return; }
   if (!o || typeof o !== 'object') { toast('Некорректный файл'); return; }
+  if (o.type === BACKUP_ENC) return openProtectedBackup(o,txt.length);
   const pts = o.pts ?? (o.patient && typeof o.patient === 'object' ? { [o.patient.id]: o.patient } : o.id && o.days ? { [o.id]: o } : null);
   if (!pts || typeof pts !== 'object' || Array.isArray(pts)) { toast('В файле нет пациентов'); return; }
   const list = Object.values(pts);
@@ -4196,17 +4321,23 @@ function importText(txt) {
     return `<section class="card">${label}<p>На устройстве · ${importSummary(local)}</p><p>В файле · ${importSummary(p)}</p>
       <label>Действие <select id="importChoice${i}"><option value="copy">Сохранить отдельной копией</option><option value="keep">Оставить карту устройства</option><option value="replace">Заменить картой из файла</option></select></label></section>`;
   }).join('');
-  dlg('<h3>Сравнение перед загрузкой</h3>' + names,[{t:'Отмена',cls:'ghost'},{t:'Применить',f:()=>{
+  dlg('<h3>Сравнение перед загрузкой</h3>' + names,[{t:'Отмена',cls:'ghost'},{t:'Применить',f:async()=>{
+    const choices=list.map((_,i)=>$('#importChoice'+i)?.value);
     let count = 0;
-    list.forEach((p,i)=>{
-      const action = $('#importChoice'+i)?.value;
-      if (action === 'keep') return;
-      if (action === 'copy') { p.id = uid(); p.name += ' (копия)'; }
-      S.pts[p.id] = p;
-      if (list.length === 1) S.cur = p.id;
-      count++;
+    const saved=await commitState(()=>{
+      const next={...S,pts:{...S.pts}};
+      list.forEach((card,i)=>{
+        const action=choices[i];
+        if (action==='keep') return;
+        const p=action==='copy' ? {...card,id:uid(),name:card.name+' (копия)'} : card;
+        next.pts[p.id]=p;
+        if (list.length===1) next.cur=p.id;
+        count++;
+      });
+      return next;
     });
-    save(); render(); toast('Загружено карт: ' + count);
+    if(!saved) { toast('Не удалось загрузить карты. Данные не изменены.'); return; }
+    render(); toast('Загружено карт: ' + count);
   }}]);
 }
 document.addEventListener('change', e => { if (e.target.id === 'restore' && e.target.files[0]) { e.target.files[0].text().then(importText); e.target.value = ''; } });
@@ -4260,6 +4391,118 @@ function ventIndices(ib, f, saturationFio2) {
     isN(os) && `OSI = ${n('v_pmean')} × ${fmt(saturationFio2,4)} × 100 / ${n('spo2')} ≈ ${fmt(os,2)}`
   ].filter(Boolean);
   return r ? sec('Индексы ИВЛ и отлучения', `<div class="rs">${r}</div><p class="mini">Для IWI нужна SaO₂. Индексы оценивают вместе с клинической картиной и пробой спонтанного дыхания.</p>` + (details.length ? calcDetails('Индексы ИВЛ и отлучения',details) : '')) : '';
+}
+
+/* Password-protected exports. This protects the file, not browser storage. */
+const BACKUP_ENC = 'backup-encrypted';
+const BACKUP_CAP = 16 * 1024 * 1024;
+const backupWebCrypto = () => globalThis.crypto?.subtle;
+const backupEncode = text => new TextEncoder().encode(text);
+const backupCipher = iv => ({name:'AES-GCM',iv,tagLength:128,additionalData:backupEncode('icu-ref|backup-encrypted|1')});
+function backupToBase64(bytes) {
+  let binary = '';
+  for (let i=0;i<bytes.length;i+=8192) binary += String.fromCharCode(...bytes.subarray(i,i+8192));
+  return btoa(binary);
+}
+const backupFromBase64 = s => Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+function decodeProtectedBackup(o) {
+  const b64 = s => typeof s === 'string' && s.length%4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(s);
+  if (o.app!=='icu-ref' || o.type!==BACKUP_ENC || o.format!==1 || Object.keys(o).length!==6 ||
+    o.salt?.length!==24 || o.iv?.length!==16 || !b64(o.salt) || !b64(o.iv) ||
+    typeof o.ciphertext!=='string' || o.ciphertext.length>BACKUP_CAP || !b64(o.ciphertext)) throw new Error('format');
+  const salt=backupFromBase64(o.salt), iv=backupFromBase64(o.iv), data=backupFromBase64(o.ciphertext);
+  if (salt.length!==16 || iv.length!==12 || data.length<17) throw new Error('format');
+  return {salt,iv,data};
+}
+async function deriveBackupKey(password,salt,usage) {
+  const subtle=backupWebCrypto();
+  const base=await subtle.importKey('raw',backupEncode(password),'PBKDF2',false,['deriveKey']);
+  return subtle.deriveKey({name:'PBKDF2',salt,iterations:600000,hash:'SHA-256'},base,
+    {name:'AES-GCM',length:256},false,[usage]);
+}
+async function encryptBackup(text,password) {
+  const bytes=backupEncode(text);
+  if (bytes.length>Math.floor((BACKUP_CAP-256)*3/4)-16) throw new RangeError('size');
+  const salt=crypto.getRandomValues(new Uint8Array(16)), iv=crypto.getRandomValues(new Uint8Array(12));
+  const key=await deriveBackupKey(password,salt,'encrypt');
+  const data=new Uint8Array(await backupWebCrypto().encrypt(backupCipher(iv),key,bytes));
+  return JSON.stringify({app:'icu-ref',type:BACKUP_ENC,format:1,salt:backupToBase64(salt),
+    iv:backupToBase64(iv),ciphertext:backupToBase64(data)});
+}
+async function decryptBackup(parts,password) {
+  const key=await deriveBackupKey(password,parts.salt,'decrypt');
+  const data=await backupWebCrypto().decrypt(backupCipher(parts.iv),key,parts.data);
+  const text=new TextDecoder('utf-8',{fatal:true}).decode(data);
+  const o=JSON.parse(text);
+  if (o?.app!=='icu-ref' || o.type!=='backup' || !o.pts || typeof o.pts!=='object' || Array.isArray(o.pts)) throw new Error('format');
+  return text;
+}
+const backupNoCrypto = () => toast('Защищённые копии недоступны. Откройте ICU в браузере по HTTPS.');
+function backupPasswordDialog(importing,onPassword,error='') {
+  let password;
+  dlg(`<h3>${importing ? 'Открыть защищённую копию' : 'Защитить резервную копию'}</h3>
+    <p>${importing ? 'Пароль не хранится в приложении.' : 'Используйте длинную уникальную фразу. Без пароля копию нельзя открыть. Шифруется только файл, не карты в браузере.'}</p>
+    <label class="fld wide"><span class="fl">Пароль</span><span class="fi"><input id="backupPassword" type="password" maxlength="1024" autocomplete="${importing?'current-password':'new-password'}"></span></label>
+    ${importing ? '' : '<label class="fld wide"><span class="fl">Повторите пароль</span><span class="fi"><input id="backupPasswordConfirm" type="password" maxlength="1024" autocomplete="new-password"></span></label>'}
+    <p id="backupCryptoError" class="call bad" role="alert" ${error?'':'hidden'}>${esc(error)}</p>`,[
+    {t:'Отмена',cls:'ghost'},
+    {t:importing?'Открыть':'Подготовить файл',validate:()=>{
+      const value=$('#backupPassword').value;
+      const errorText=!value ? 'Введите пароль.' : !importing && value.length<12 ? 'Введите не менее 12 символов.' :
+        !importing && value!==$('#backupPasswordConfirm').value ? 'Пароли не совпадают.' : '';
+      if (errorText) {
+        const node=$('#backupCryptoError'); node.textContent=errorText; node.hidden=false;
+        return false;
+      }
+      password=value; return true;
+    },f:()=>{const value=password; password=undefined; void onPassword(value);}}
+  ]);
+}
+async function prepareProtectedBackup(password) {
+  dlg('<h3 id="backupCryptoBusy">Шифрование файла…</h3>',[{t:'Отмена'}]);
+  const marker=$('#backupCryptoBusy');
+  try {
+    const text=await encryptBackup(pack('backup',{pts:S.pts}),password);
+    if ($('#backupCryptoBusy')!==marker || $('#dlg').hidden) return;
+    dlg('<h3>Защищённая копия готова</h3><p>Сохраните файл: сам по себе он не останется в приложении.</p>',[
+      {t:'Отмена',cls:'ghost'},
+      {t:'Сохранить защищённый файл',f:async()=>{
+        const saved=await saveFile(new Blob([text],{type:'application/json'}),`orit-kopiya-${today()}-protected.json`);
+        if (!saved) return;
+        S.set.lastBackup=Date.now(); save(); if (view==='sync' || view==='home') render(true);
+      }}
+    ]);
+  } catch(e) {
+    if ($('#backupCryptoBusy')!==marker || $('#dlg').hidden) return;
+    backupPasswordDialog(false,prepareProtectedBackup,e instanceof RangeError ?
+      'Копия слишком большая для этого формата.' : 'Не удалось зашифровать файл. Копия не создана.');
+  }
+}
+A.backupEncrypted = () => {
+  if (!backupWebCrypto()) return backupNoCrypto();
+  backupPasswordDialog(false,prepareProtectedBackup);
+};
+function openProtectedBackup(envelope,textLength) {
+  let parts;
+  try {
+    if (textLength>BACKUP_CAP) throw new Error('size');
+    parts=decodeProtectedBackup(envelope);
+  } catch { return toast('Защищённая копия повреждена, слишком большая или её формат не поддерживается.'); }
+  if (!backupWebCrypto()) return backupNoCrypto();
+  const ask = error => backupPasswordDialog(true,async password=>{
+    dlg('<h3 id="backupCryptoBusy">Проверяю защищённый файл…</h3>',[{t:'Отмена'}]);
+    const marker=$('#backupCryptoBusy');
+    let text;
+    try { text=await decryptBackup(parts,password); }
+    catch {
+      if ($('#backupCryptoBusy')===marker && !$('#dlg').hidden) ask('Неверный пароль или файл повреждён. Карты не изменены.');
+      return;
+    }
+    if ($('#backupCryptoBusy')!==marker || $('#dlg').hidden) return;
+    $('#dlg').hidden=true;
+    importText(text);
+  },error);
+  ask('');
 }
 
 /* Замеры по времени, динамика за сутки и по суткам, журнал ИВЛ и отлучение */
@@ -7498,6 +7741,29 @@ function wardPressorText() {
 function wardButton(action,label,p,task=null) {
   return `<button type="button" class="btn sm ghost" data-a="${action}" data-patient="${esc(p.id)}" data-id="${esc(task?.id || '')}">${label}</button>`;
 }
+function wardHourRows(now = Date.now()) {
+  const groups = {overdue: [], soon: [], undated: []};
+  for (const p of wardPatients()) for (const t of openWardTasks(p)) {
+    const due = t.due ? new Date(t.due).getTime() : NaN;
+    if (!Number.isFinite(due)) groups.undated.push({p,t,due});
+    else if (due < now) groups.overdue.push({p,t,due});
+    else if (due <= now + 60 * 60 * 1000) groups.soon.push({p,t,due});
+  }
+  for (const key of ['overdue','soon','undated']) groups[key].sort((a,b) =>
+    (key === 'undated' ? 0 : a.due-b.due) || (a.t.createdAt || 0)-(b.t.createdAt || 0));
+  return groups;
+}
+function wardHourContent() {
+  const groups = wardHourRows();
+  return [['overdue','Просрочено'],['soon','В ближайшие 60 минут'],['undated','Без срока']].map(([key,title]) => {
+    const rows = groups[key];
+    return `<section class="wardHourGroup" data-ward-hour-group="${key}"><h4>${title} · ${rows.length}</h4>${rows.length ? rows.map(({p,t,due}) => `<div class="res"><span class="rl"><b>${esc(t.text)}</b><small>${esc(pname(p))}${p.bed && !S.set.anon ? ' · койка '+esc(p.bed) : ''} · ${Number.isFinite(due) ? esc(wardTaskDeadline(t)) : t.due ? 'срок не распознан' : 'срок не указан'}</small></span>${wardButton('wardTaskEdit','Открыть',p,t)}</div>`).join('') : '<p class="mini">Нет задач</p>'}</section>`;
+  }).join('');
+}
+A.wardHourRefresh = () => {
+  const el = $('#ward-hour-content');
+  if (el) el.innerHTML = wardHourContent();
+};
 function wardTaskList(p, tasks) {
   return tasks.map(t=>{
     const overdue = !t.doneAt && t.due && new Date(t.due).getTime() < Date.now();
@@ -7750,8 +8016,9 @@ reg({
   sum() { const k = wardPatients().length; return k > 1 ? `пациентов: ${k}` : ''; },
   view() {
     const ids = wardPatients().map(p=>p.id);
-    let h = `<div class="row wrap"><button type="button" class="btn" data-a="handCopy">Скопировать передачу смены</button><a class="btn ghost" href="#diary">Дневник текущего пациента</a><a class="btn ghost" href="#list">Список пациентов</a></div>`;
+    let h = `<div class="row wrap"><button type="button" class="btn" data-a="handCopy">Предпросмотр передачи смены</button><a class="btn ghost" href="#diary">Дневник текущего пациента</a><a class="btn ghost" href="#list">Список пациентов</a></div>`;
     h += wardShortcuts();
+    h += sec('Ближайший час', '<p class="mini">Открытые задачи активных пациентов. Назначения в этот список не входят.</p><div id="ward-hour-content">'+wardHourContent()+'</div><button type="button" class="btn sm ghost" data-a="wardHourRefresh">Обновить список</button>');
     h += ids.map(id => withPatient(id, () => {
       const r = ptBrief(); const p = r.p; const flags = [];
       if (r.due.over) flags.push(`<span class="wf bad">просрочено назначений: ${r.due.over}</span>`);
@@ -7767,30 +8034,62 @@ reg({
     })).join('');
     if (!ids.length) h += call('На посту нет активных пациентов.','info');
     h += wardArchivePanel();
-    return h + `<p class="mini">Нажмите на пациента, чтобы перейти к его карте. Данные — за выбранные у каждого пациента сутки. ${S.set.anon ? 'Включено обезличивание — в передаче инициалы.' : ''}</p>`;
+    return h + `<p class="mini">Нажмите на пациента, чтобы перейти к его карте. Данные — за выбранные у каждого пациента сутки.</p>`;
   }
 });
-function handText() {
-  return `Передача смены ${dRu(today())} ${hhmm()}\n\n` + wardPatients().map(({id}) => withPatient(id, () => {
+function handText({identity=false,diagnosis=false,tasks=false,notes=false,details=false} = {}) {
+  return `Передача смены ${dRu(today())} ${hhmm()}\n\n` + wardPatients().map(({id},index) => withPatient(id, () => {
     const r = ptBrief(); const p = r.p; const L = [];
-    L.push(`${pname(p)}${p.bed && !S.set.anon ? ', койка ' + p.bed : ''}${r.day ? `, ${r.day}-е сутки` : ''}${p.dx ? ' — ' + p.dx : ''}`);
+    const label = identity ? [initials(p.name || ''), p.bed && !S.set.anon ? 'койка '+p.bed : ''].filter(Boolean).join(', ') : '';
+    L.push(`Пациент ${index+1}${label ? ' · '+label : ''}${r.day ? `, ${r.day}-е сутки` : ''}${diagnosis && p.dx ? ' — '+p.dx : ''}`);
     L.push('Данные за '+dRu(p.day));
     const hemo = [isN(r.mp) ? `САД ${fmt(r.mp)}` : '', r.vp, isN(r.lac) ? `лактат ${fmt(r.lac, 1)}` : ''].filter(Boolean); L.push('Гемодинамика: ' + hemo.join(', '));
-    if (r.vent) L.push(`ИВЛ: ${r.vent}${isN(n('fio2')) ? `, FiO₂ ${fmt(n('fio2'), 2)}%` : ''}${isN(n('v_peep')) ? `, PEEP ${fmt(n('v_peep'))}` : ''}`);
+    if (r.vent) L.push(`ИВЛ${details ? ': '+r.vent : ''}${isN(n('fio2')) ? `, FiO₂ ${fmt(n('fio2'), 2)}%` : ''}${isN(n('v_peep')) ? `, PEEP ${fmt(n('v_peep'))}` : ''}`);
     L.push(`Баланс за смену ${r.b.in || r.b.out ? sgn(r.b.bal) + ' мл (' + balWord(r.b.bal) + ')' : '—'}, кумулятивный ${isN(r.c.cum) ? sgn(r.c.cum) + ' мл (' + balWord(r.c.cum) + ')' : '—'}${r.b.uo ? `, диурез ${fmt(r.b.uo)} мл` : ''}`);
     if (r.sofa) L.push(r.sofa);
-    if (r.abx.length) L.push('АБТ: ' + r.abx.map(m => `${m.name} (${mDay(m)}-е сут)`).join(', '));
-    if (r.pend.length) L.push('Ждём посевы: ' + r.pend.map(x => `${x.mat} от ${dShort(x.d)}`).join(', '));
+    if (r.abx.length) L.push(details ? 'АБТ: ' + r.abx.map(m => `${m.name} (${mDay(m)}-е сут)`).join(', ') : 'АБТ: назначений ' + r.abx.length);
+    if (r.pend.length) L.push('Ждём посевы: ' + (details ? r.pend.map(x => `${x.mat} от ${dShort(x.d)}`).join(', ') : r.pend.length));
     if (r.due.over) L.push(`Не отмечено назначений: ${r.due.over}`);
     if (r.lw.length) L.push('Катетеры: ' + r.lw.map(([l, w]) => `${(LINES[l.ty] || {}).t} — ${w[0]}`).join('; '));
-    for (const task of openWardTasks(p)) L.push('Задача · '+wardTaskDeadline(task)+' · '+task.text);
+    const open = openWardTasks(p);
+    if (tasks) for (const task of open) L.push('Задача · '+wardTaskDeadline(task)+' · '+task.text);
+    else if (open.length) L.push('Открытых задач: '+open.length);
     const edition = D().wardShift?.at(-1);
     if (edition) L.push('Закрытая смена · редакция '+D().wardShift.length+' · '+new Date(edition.at).toLocaleString('ru-RU'));
-    const nt = get('note'); if (nt) L.push('Заметки: ' + nt);
+    const nt = get('note'); if (notes && nt) L.push('Заметки: ' + nt);
     return L.map((x, i) => (i ? '  ' : '') + x).join('\n');
   })).join('\n\n');
 }
-A.handCopy = async () => { const t = handText(); try { await navigator.clipboard.writeText(t); toast('Передача смены скопирована'); } catch (e) { dlg(`<h3>Передача смены</h3><textarea rows="14" style="width:100%">${esc(t)}</textarea>`, [{ t: 'Закрыть' }]); } };
+A.handCopy = () => {
+  const cards = wardPatients();
+  if (!cards.length) { toast('Нет активных пациентов для передачи'); return; }
+  const older = cards.map((p,i)=>({p,i})).filter(({p})=>p.day && p.day < today());
+  const opts = [['identity', S.set.anon ? 'Инициалы' : 'Инициалы и койка'],['diagnosis','Диагноз'],
+    ['tasks','Текст задач'],['notes','Заметки'],['details','Названия препаратов, посевов и режим ИВЛ']];
+  const dates = older.length ? call('Проверьте даты: прошлые сутки выбраны у '+older.map(({p,i})=>
+    'пациента '+(i+1)+' ('+esc(dRu(p.day))+')').join(', ')+'. Даты не менялись.', 'warn') : '';
+  dlg(`<h3>Предпросмотр передачи смены</h3>${dates}<p class="mini">Номера соответствуют порядку на посту. Даже без имени текст не обязательно анонимен. Перед копированием проверьте его целиком.</p>
+    <fieldset><legend>Включить дополнительно</legend>${opts.map(([key,label])=>`<label class="fld wide"><span><input type="checkbox" data-handoff-opt="${key}"> ${label}</span></label>`).join('')}</fieldset>
+    <label class="fld wide"><span class="fl">Текст для копирования</span><textarea id="wardHandoffPreview" class="ta" rows="10" readonly></textarea></label>
+    <p id="wardHandoffCopyError" class="call warn" hidden role="status">Автоматическое копирование недоступно. Выделите текст и скопируйте вручную.</p>`, [
+    {t:'Отмена',cls:'ghost'}, {t:'Скопировать',f:async()=>{
+      const field = $('#wardHandoffPreview');
+      try { await navigator.clipboard.writeText(field.value); toast('Передача смены скопирована'); }
+      catch {
+        if ($('#wardHandoffPreview')!==field) return;
+        $('#dlg').hidden=false;
+        $('#wardHandoffCopyError').hidden=false;
+        field.focus(); field.select();
+      }
+    }}
+  ]);
+  const update = () => {
+    const values=Object.fromEntries(Array.from($('#dlg').querySelectorAll('[data-handoff-opt]'),el=>[el.dataset.handoffOpt,el.checked]));
+    $('#wardHandoffPreview').value=handText(values);
+  };
+  $('#dlg').querySelectorAll('[data-handoff-opt]').forEach(el=>el.addEventListener('change',update));
+  update();
+};
 
 /* ---------- дневник за сутки ---------- */
 function cultureAtDay(c, day) {
@@ -10138,7 +10437,7 @@ const NAV = []; let navBack = false;
   const g0 = go;
   go = function (v) {
     const id = MI[v] ? v : 'home';
-    if (id !== view && !navBack) { NAV.push(view); if (NAV.length > 30) NAV.shift(); if (id !== 'home' && id !== 'quick' && MI[id] && MI[id].g) { (S.set.vis ||= {})[id] = (S.set.vis[id] || 0) + 1; save(); } }
+    if (id !== view && !navBack) { NAV.push(view); if (NAV.length > 30) NAV.shift(); if (id !== 'home' && id !== 'quick' && MI[id] && MI[id].g) { (S.set.vis ||= {})[id] = (S.set.vis[id] || 0) + 1; } }
     navBack = false;
     if(id==='home' && view!=='home')toolTab='';
     if(id!=='home' && id!==view) rememberTool(findPending?.id===id ? findPending.tool : currentTool(id));
@@ -10375,8 +10674,8 @@ function toolKeys(name){
 }
 function rememberTool(key){
   if(!toolRow(key))return;
+  // Navigating must not advance the patient database version in another tab.
   S.set.recentTools=[key,...toolKeys('recentTools').filter(k=>k!==key)].slice(0,8);
-  save();
 }
 document.addEventListener('click',e=>{
   const tab=e.target.closest('[data-seg="sc2_t"]');
@@ -10433,10 +10732,10 @@ A.toolPin=b=>{
 
 /* Изолированный режим без записи в базу пациентов. */
 let realCards=null;
-function changeWorkspace(){
+async function changeWorkspace(){
   if(!realCards){
     if(cprS())return toast('Сначала завершите активный сеанс СЛР');
-    finishInput();
+    await finishInput();
     if(dirty)return toast('Не удалось сохранить карту. Сначала сохраните резервную копию.');
     const p=newPatient(1);
     p.name='Разовый расчёт';
@@ -10451,8 +10750,8 @@ function changeWorkspace(){
 }
 A.workspace=()=>{
   if(realCards && cprS())return toast('Сначала завершите активный сеанс СЛР');
-  const switchNow=()=>{
-    changeWorkspace();
+  const switchNow=async()=>{
+    await changeWorkspace();
     if(location.hash!=='#home')location.hash='#home';else render();
   };
   if(realCards)dlg('<h3>Вернуться к карте?</h3><p>Все данные разового расчёта будут удалены.</p>',[{t:'Отмена'},{t:'Выйти',f:switchNow}]);
@@ -10616,8 +10915,8 @@ function logStore(title,inputs,output){
   (D().calcLog||=[]).push({id:uid(),at:Date.now(),title,inputs,output,version:APP_VER});
   save();return true;
 }
-A.calcCapture=()=>{
-  finishInput();refreshOut();
+A.calcCapture=async()=>{
+  await finishInput();refreshOut();
   const inputs=[];
   for(const el of document.querySelectorAll('#main .mb [data-k],#main .mb [data-seg][aria-checked="true"],#main .mb [data-row]')){
     if(el.closest('#out'))continue;
@@ -10640,7 +10939,7 @@ A.calcCapture=()=>{
   const p=P();
   if(!inputs.length&&!output.trim())return;
   inputs.unshift('Масса '+(p.weight??'—')+' кг · Рост '+(p.height??'—')+' см · Возраст '+(p.age??'—')+' · Пол '+(p.sex||'—'));
-  if(logStore(title,inputs,output)){flushSave();toast(dirty?'Не удалось сохранить':'Расчёт сохранён');}
+  if(logStore(title,inputs,output)){await flushSave();toast(dirty?'Не удалось сохранить':'Расчёт сохранён');}
 };
 A.calcLog=()=>{
   const rows=logItems();
@@ -10930,21 +11229,21 @@ document.getElementById('dsel').addEventListener('change', e => { if (e.target.v
 try { if (navigator.storage && navigator.storage.persist && window.top === window.self) navigator.storage.persisted().then(ok => ok ? (persistState = 'разрешено') : navigator.storage.persist().then(g => { persistState = g ? 'разрешено' : 'не разрешено браузером'; })).catch(() => { }); } catch (e) { }
 go(location.hash.slice(1) || 'home');
 
-const BUILD = '7b0b10d9a8';
+const BUILD = '2350771230';
 if ('serviceWorker' in navigator && window.isSecureContext && window.top === window.self) {
   navigator.serviceWorker.register('sw.js').then(reg => {
-    const show = w => { if (!w) return; const u = document.getElementById('upd'); u.hidden = false; document.getElementById('updGo').onclick = () => { finishInput(); if (!dirty) w.postMessage('skip'); }; document.getElementById('updX').onclick = () => u.hidden = true; };
+    const show = w => { if (!w) return; const u = document.getElementById('upd'); u.hidden = false; document.getElementById('updGo').onclick = async () => { await finishInput(); if (!dirty && !writeConflict) w.postMessage('skip'); }; document.getElementById('updX').onclick = () => u.hidden = true; };
     if (reg.waiting && navigator.serviceWorker.controller) show(reg.waiting);
     reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) show(w); }); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => { }); });
   }).catch(() => { });
   let controlled = Boolean(navigator.serviceWorker.controller), reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
+  navigator.serviceWorker.addEventListener('controllerchange', async () => {
     // При первой установке открыта уже загруженная версия.
     if (!controlled) { controlled = true; return; }
     if (reloading || realCards) return;
-    finishInput();
-    if (dirty || storageReadFailed) return;
+    await finishInput();
+    if (reloading || dirty || storageReadFailed || writeConflict) return;
     reloading = true;
     location.reload();
   });

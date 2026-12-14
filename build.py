@@ -5,7 +5,7 @@ from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(ROOT, 'src')
-JS = ['calc.js', 'core.js', 'm_patient.js', 'm_scores.js', 'm_fluids.js', 'm_lytes.js', 'm_blood.js', 'm_hemo.js', 'm_prev.js', 'm_lines.js', 'm_card.js', 'm_more.js', 'm_obs.js', 'm_extra.js', 'm_dm.js', 'm_chart.js', 'm_quick.js', 'm_crit.js', 'm_medguide.js', 'm_meds.js', 'm_dept.js', 'm_help.js', 'm_abguide.js', 'm_abx.js', 'm_ward.js', 'm_infc.js', 'm_crrt.js', 'm_nutr2.js', 'm_round.js', 'm_cpr.js', 'm_trf.js', 'm_dx.js', 'm_safe.js', 'm_route.js', 'm_ysite.js', 'm_limb.js', 'm_ux.js', 'm_find.js', 'm_work.js', 'print_font.js', 'm_duplex.js']
+JS = ['calc.js', 'core.js', 'm_patient.js', 'm_scores.js', 'm_fluids.js', 'm_lytes.js', 'm_blood.js', 'm_hemo.js', 'm_prev.js', 'm_lines.js', 'm_card.js', 'm_more.js', 'm_backup.js', 'm_obs.js', 'm_extra.js', 'm_dm.js', 'm_chart.js', 'm_quick.js', 'm_crit.js', 'm_medguide.js', 'm_meds.js', 'm_dept.js', 'm_help.js', 'm_abguide.js', 'm_abx.js', 'm_ward.js', 'm_infc.js', 'm_crrt.js', 'm_nutr2.js', 'm_round.js', 'm_cpr.js', 'm_trf.js', 'm_dx.js', 'm_safe.js', 'm_route.js', 'm_ysite.js', 'm_limb.js', 'm_ux.js', 'm_find.js', 'm_work.js', 'print_font.js', 'm_duplex.js']
 
 def rd(f): return open(os.path.join(SRC, f), encoding='utf-8').read()
 
@@ -27,18 +27,18 @@ SW_REG = r"""
 const BUILD = '__BUILD__';
 if ('serviceWorker' in navigator && window.isSecureContext && window.top === window.self) {
   navigator.serviceWorker.register('sw.js').then(reg => {
-    const show = w => { if (!w) return; const u = document.getElementById('upd'); u.hidden = false; document.getElementById('updGo').onclick = () => { finishInput(); if (!dirty) w.postMessage('skip'); }; document.getElementById('updX').onclick = () => u.hidden = true; };
+    const show = w => { if (!w) return; const u = document.getElementById('upd'); u.hidden = false; document.getElementById('updGo').onclick = async () => { await finishInput(); if (!dirty && !writeConflict) w.postMessage('skip'); }; document.getElementById('updX').onclick = () => u.hidden = true; };
     if (reg.waiting && navigator.serviceWorker.controller) show(reg.waiting);
     reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) show(w); }); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => { }); });
   }).catch(() => { });
   let controlled = Boolean(navigator.serviceWorker.controller), reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
+  navigator.serviceWorker.addEventListener('controllerchange', async () => {
     // При первой установке открыта уже загруженная версия.
     if (!controlled) { controlled = true; return; }
     if (reloading || realCards) return;
-    finishInput();
-    if (dirty || storageReadFailed) return;
+    await finishInput();
+    if (reloading || dirty || storageReadFailed || writeConflict) return;
     reloading = true;
     location.reload();
   });
