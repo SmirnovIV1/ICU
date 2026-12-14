@@ -298,7 +298,7 @@ input,select,textarea{font-size:16px}
 @media (pointer:coarse){input,select,textarea{font-size:16px!important}}
 
 input[aria-invalid="true"]{outline:2px solid var(--bad)}
-#saveProblem:not([hidden]){position:sticky;top:0;z-index:25;margin:0}
+#saveProblem:not([hidden]),#writeConflict:not([hidden]){position:sticky;top:0;z-index:25;margin:0}
 
 /* Навигация и каталог */
 .finderIcon{color:var(--acc);flex:none}
@@ -371,7 +371,7 @@ details.extraPanel{border-radius:var(--r);border:1px solid var(--line);backgroun
 .ageWarn{color:var(--warn)!important;font-weight:600}
 .logText{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .trendBtn{margin:0 0 10px}
-@media print{body{margin:0!important;padding:0!important}#printArea{margin:0!important;padding:0!important}#saveProblem{display:none!important}}
+@media print{body{margin:0!important;padding:0!important}#printArea{margin:0!important;padding:0!important}#saveProblem,#writeConflict{display:none!important}}
 .drugChoice{width:100%;text-align:left;cursor:pointer}
 
 /* Перенос длинных результатов и подписей без прокрутки всей страницы. */
@@ -396,6 +396,13 @@ details.extraPanel{border-radius:var(--r);border:1px solid var(--line);backgroun
   </div>
 </header>
 <aside id="saveProblem" class="call bad" hidden role="alert"><b>Изменения не сохранены на устройстве.</b> <button class="btn sm" data-a="retrySave">Повторить</button> <button class="btn sm" data-a="backup">Скачать текущие карты</button></aside>
+<aside id="writeConflict" class="call warn" hidden role="alert">
+  <b>Карты в другой вкладке изменились. Эта вкладка не перезапишет их.</b>
+  <span></span>
+  <button type="button" class="btn sm" data-a="showConflictDrafts">Черновики</button>
+  <button type="button" class="btn sm" data-a="exportCurrentDraft">Скачать черновик этой вкладки</button>
+  <button type="button" class="btn sm" data-a="conflictReload">Открыть актуальные карты</button>
+</aside>
 <main id="main"><p>Загрузка…</p></main>
 <nav id="nav" aria-label="Основные разделы">
   <a href="#home" data-v="home"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Разделы</a>
@@ -733,7 +740,7 @@ const C = (() => {
 
 
 /* Ядро: хранение, поля, отрисовка, маршрутизация */
-const APP_VER = '1.30-rc.8.1';
+const APP_VER = '1.30-rc.8.2';
 const LS = 'icuref1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -754,10 +761,14 @@ function newPatient(n) {
   return { id, events: [], hand: {}, name: 'Пациент ' + n, bed: '', hist: '', sex: 'm', age: null, height: null, weight: null, admit: today(), dx: '', crBase: null, apttN: null, flags: {}, day: today(), days: {}, lines: [] };
 }
 let storageReadFailed = false;
+let storedRaw = null;
+let writeConflict = false;
+let conflictDraftKey;
+const DRAFT_PREFIX = LS + ':conflict:';
 function load() {
   if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(LS);
+    const raw = storedRaw = localStorage.getItem(LS);
     if (raw == null || raw === '') return null;
     const s = JSON.parse(raw);
     if (s && s.pts && typeof s.pts === 'object' && !Array.isArray(s.pts) &&
@@ -791,17 +802,76 @@ function ensureCurrentPatient(state) {
 }
 let saveT;
 let dirty = false;
+function makeConflictDraft() {
+  const prior = JSON.parse(storedRaw || '{}').pts || {};
+  const cards = Object.fromEntries(Object.entries(S.pts).filter(([id, p]) =>
+    JSON.stringify(prior[id]) !== JSON.stringify(p)));
+  // Intentionally not an importable patient backup; review and transfer manually.
+  return { type: 'icu-conflict-draft', version: 1, at: new Date().toISOString(), cards };
+}
+function preserveConflictDraft() {
+  try {
+    const draft = makeConflictDraft();
+    if (!Object.keys(draft.cards).length) return 'empty';
+    conflictDraftKey ||= DRAFT_PREFIX + Date.now().toString(36) + '-' + uid();
+    localStorage.setItem(conflictDraftKey, JSON.stringify(draft));
+    return 'saved';
+  } catch { return 'failed'; }
+}
+function showWriteConflict() {
+  writeConflict = true;
+  const result = preserveConflictDraft();
+  const banner = document.getElementById('writeConflict');
+  if (banner) {
+    banner.hidden = false;
+    const message = banner.querySelector('span');
+    if (message) message.textContent = result === 'saved'
+      ? 'Локальные правки сохранены отдельно в «Черновиках».'
+      : result === 'empty' ? 'Изменений в картах для черновика нет.'
+      : 'Не удалось сохранить черновик. Не закрывайте вкладку; скачайте черновик этой вкладки, прежде чем обновлять.';
+    const reload = banner.querySelector('[data-a="conflictReload"]');
+    if (reload) reload.disabled = result === 'failed';
+  }
+  return false;
+}
+function saveWarning() {
+  const banner = document.getElementById('saveProblem');
+  if (banner) banner.hidden = false;
+  return false;
+}
+function commitState(makeNext) {
+  const commit = () => {
+    if (realCards || storageReadFailed) return false;
+    try {
+      // Read and write under the same lock in browsers that provide Web Locks.
+      const raw = localStorage.getItem(LS);
+      if (writeConflict || raw !== storedRaw) return showWriteConflict();
+      const next = makeNext();
+      if (!next) return false;
+      if (JSON.stringify(next) !== raw) {
+        const updated = { ...next, _rev: Date.now().toString(36) + '-' + uid() };
+        const encoded = JSON.stringify(updated);
+        localStorage.setItem(LS, encoded);
+        storedRaw = encoded;
+        S = updated;
+      } else {
+        S = next;
+      }
+      dirty = false;
+      const banner = document.getElementById('saveProblem');
+      if (banner) banner.hidden = true;
+      return true;
+    } catch { return saveWarning(); }
+  };
+  try {
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request(LS + ':write', commit).catch(saveWarning) : Promise.resolve(commit());
+  } catch { return Promise.resolve(saveWarning()); }
+}
 function flushSave() {
   clearTimeout(saveT);
-  if (realCards || storageReadFailed || !dirty) return;
-  const banner = document.getElementById('saveProblem');
-  try {
-    localStorage.setItem(LS, JSON.stringify(S));
-    dirty = false;
-    if (banner) banner.hidden = true;
-  } catch {
-    if (banner) banner.hidden = false;
-  }
+  if (realCards || storageReadFailed || !dirty) return Promise.resolve(false);
+  return commitState(() => dirty ? S : null);
 }
 function save() {
   if(realCards)return;
@@ -812,7 +882,7 @@ function save() {
 function finishInput() {
   const el = document.activeElement;
   if (el?.matches('input, textarea')) el.blur();
-  flushSave();
+  return flushSave();
 }
 window.addEventListener('pagehide', finishInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) finishInput(); });
@@ -1154,7 +1224,14 @@ const activeLine = (...ty) => P().lines.some(l => !l.out && ty.includes(l.ty));
 const MODS = [], MI = {};
 function reg(m) { MODS.push(m); MI[m.id] = m; }
 const GROUPS = ['Пациент', 'Шкалы', 'Питание', 'Инфузия и баланс', 'Электролиты и КОС', 'Диабет и глюкоза', 'Кровь', 'Гемодинамика', 'Профилактика', 'Антибиотики', 'Катетеры и карта'];
-const A = { retrySave: flushSave }; // действия по data-a
+const A = {
+  retrySave: flushSave,
+  conflictReload: async () => {
+    await finishInput();
+    if (preserveConflictDraft() === 'failed') { showWriteConflict(); return; }
+    location.reload();
+  }
+}; // действия по data-a
 
 /* ---------- баланс (нужен ядру) ---------- */
 const BAL_IN = [['inf', 'Инфузия'], ['drug', 'Препараты в разведении'], ['en', 'Энтерально в зонд'], ['po', 'Per os'], ['pn', 'Парентеральное питание'], ['blood', 'Кровь и компоненты'], ['oth', 'Другое']];
@@ -3783,26 +3860,22 @@ A.pdel = b => {
   if (!p) return;
   dlg(`<p>Удалить карту «${esc(p.name)}» со всеми сутками? Это нельзя отменить.</p>`, [
     { t: 'Отмена', cls: 'ghost' },
-    { t: 'Удалить', cls: 'danger', f: () => {
-      if (realCards || storageReadFailed || S.pts[id] !== p) {
+    { t: 'Удалить', cls: 'danger', f: async () => {
+      if (S.pts[id] !== p || realCards || storageReadFailed) {
         toast('Не удалось удалить карту. Данные не изменены.');
         return;
       }
-      const next = { ...S, pts: { ...S.pts } };
-      delete next.pts[id];
-      ensureCurrentPatient(next);
-      try {
-        localStorage.setItem(LS, JSON.stringify(next));
-      } catch {
-        toast('Не удалось сохранить удаление. Карта не удалена.');
+      const saved = await commitState(() => {
+        if (S.pts[id] !== p) return null;
+        const next = { ...S, pts: { ...S.pts } };
+        delete next.pts[id];
+        ensureCurrentPatient(next);
+        return next;
+      });
+      if (!saved) {
+        toast(writeConflict ? 'Карта не удалена: список изменён в другой вкладке.' : 'Не удалось сохранить удаление. Карта не удалена.');
         return;
       }
-      // Commit only after the new list is stored; boot() would reload the old list.
-      clearTimeout(saveT);
-      S = next;
-      dirty = false;
-      const banner = $('#saveProblem');
-      if (banner) banner.hidden = true;
       render();
       toast('Карта удалена');
     } }
@@ -4141,6 +4214,7 @@ reg({
     const t = S.set.lastBackup;
     return sec('Сохранить', `<p class="mini">${t ? `Последняя копия: ${new Date(t).toLocaleString('ru-RU')}.` : 'Резервная копия ещё не сохранялась.'} ${S.set.lastClipboardCopy ? 'Последнее копирование в буфер: ' + new Date(S.set.lastClipboardCopy).toLocaleString('ru-RU') + '.' : ''} Файл можно отправить себе в мессенджер, почту, AirDrop или сохранить в «Файлы» / iCloud.</p><div class="row wrap"><button type="button" class="btn" data-a="backup">Все пациенты (.json)</button><button type="button" class="btn ghost" data-a="exportOne">Только «${esc(P().name)}»</button><button type="button" class="btn ghost" data-a="copyJson">Скопировать как текст</button></div>`) +
       sec('Загрузить на этом устройстве', `<label class="drop" id="drop"><input type="file" accept=".json,application/json,text/plain" id="restore"><b>Выбрать файл .json</b><span>или перетащите его сюда</span></label><details class="more"><summary>Вставить текст копии (если файл пришёл сообщением)</summary><div><label class="fld w"><span class="fi"><textarea id="pasteJson" rows="4" placeholder="Вставьте сюда текст, начинающийся с {"></textarea></span></label><button type="button" class="btn" data-a="pasteImport">Загрузить из текста</button></div></details>`) +
+      sec('Черновики при конфликте вкладок', '<p class="mini">Изменения из устаревшей вкладки сохранены отдельно. Они не заменяют актуальные карты.</p><button type="button" class="btn ghost" data-a="showConflictDrafts">Открыть черновики</button>') +
       sec('Как перенести', steps(['На старом устройстве: «Все пациенты (.json)» → отправить файл себе.', 'На новом: открыть приложение с экрана «Домой» → этот раздел → «Выбрать файл .json».', 'Совпадающих пациентов можно заменить или сохранить копией — приложение спросит.'])) + `<div id="out"></div>`;
   },
   out() { let s = ''; try { s = (JSON.stringify(S).length / 1024).toFixed(0); } catch (e) { } return `<p class="mini">Сейчас в памяти: ${Object.keys(S.pts).length} пациент(ов), ≈ ${s} КБ.${persistState ? ' Постоянное хранилище: ' + persistState + '.' : ''}</p>`; }
@@ -4151,6 +4225,52 @@ A.backup = async () => { const saved = await saveFile(new Blob([pack('backup', {
 A.exportOne = () => saveFile(new Blob([pack('patient', { patient: P() })], { type: 'application/json' }), `orit-${(P().name || 'pacient').replace(/[^\p{L}\p{N}]+/gu, '_')}-${today()}.json`);
 A.copyJson = async () => { const t = pack('backup', { pts: S.pts }); try { await navigator.clipboard.writeText(t); S.set.lastClipboardCopy = Date.now(); save(); toast('Скопировано — вставьте в сообщение себе'); } catch (e) { dlg(`<p>Скопируйте текст вручную:</p><textarea class="ta" rows="8">${esc(t)}</textarea>`, [{ t: 'Закрыть' }]); } };
 A.pasteImport = () => importText($('#pasteJson').value);
+function readConflictDraft(key) {
+  if (!key?.startsWith(DRAFT_PREFIX)) return null;
+  try {
+    const draft = JSON.parse(localStorage.getItem(key));
+    return draft?.type === 'icu-conflict-draft' && draft.cards ? draft : null;
+  } catch { return null; }
+}
+const exportConflictDraft = draft => saveFile(
+  new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' }),
+  'orit-chernovik-' + draft.at.replace(/[^0-9T]/g, '-') + '.json'
+);
+A.exportCurrentDraft = () => {
+  const draft = makeConflictDraft();
+  if (!Object.keys(draft.cards).length) return toast('В этой вкладке нет черновика карт');
+  return exportConflictDraft(draft);
+};
+A.showConflictDrafts = () => {
+  const drafts = [];
+  try {
+    for (let i=0; i<localStorage.length; i++) {
+      const key=localStorage.key(i), draft=readConflictDraft(key);
+      if (draft) drafts.push({key,draft});
+    }
+  } catch {
+    return toast('Не удалось прочитать локальные черновики');
+  }
+  drafts.sort((a,b) => String(b.draft.at).localeCompare(String(a.draft.at)));
+  const rows = drafts.map(({key,draft}) => `<div class="row wrap"><span>${esc(new Date(draft.at).toLocaleString('ru-RU'))} · карт: ${Object.keys(draft.cards).length}</span> <button type="button" class="btn sm" data-a="viewConflictDraft" data-id="${esc(key)}">Просмотреть</button></div>`).join('');
+  dlg('<h3>Черновики из других вкладок</h3><p>Хранятся на устройстве без шифрования. Сравните с актуальной картой и перенесите нужные сведения вручную.</p>' + (rows || '<p>Черновиков пока нет.</p>'), [{ t: 'Закрыть' }]);
+};
+A.viewConflictDraft = b => {
+  const key=b.dataset.id, draft=readConflictDraft(key);
+  if (!draft) return A.showConflictDrafts();
+  const names = Object.values(draft.cards).map(p=>esc(p.name || 'Карта')).join(', ');
+  dlg(`<h3>Черновик, не актуальная карта</h3><p>${names}</p><textarea class="ta" rows="10" readonly aria-label="Содержимое черновика">${esc(JSON.stringify(draft.cards, null, 2))}</textarea>`, [
+    {t:'К списку',f:A.showConflictDrafts},
+    {t:'Скачать',f:()=>exportConflictDraft(draft)},
+    {t:'Удалить черновик',cls:'danger',f:()=>dlg('<p>Удалить только этот черновик? Актуальные карты не изменятся.</p>',[
+      {t:'Отмена',f:A.showConflictDrafts},
+      {t:'Удалить',cls:'danger',f:()=>{
+        try { localStorage.removeItem(key); } catch { toast('Не удалось удалить черновик'); }
+        A.showConflictDrafts();
+      }}
+    ])}
+  ]);
+};
 function importSummary(patient) {
   const days = Object.entries(patient.days);
   let measure = '', given = '';
@@ -10138,7 +10258,7 @@ const NAV = []; let navBack = false;
   const g0 = go;
   go = function (v) {
     const id = MI[v] ? v : 'home';
-    if (id !== view && !navBack) { NAV.push(view); if (NAV.length > 30) NAV.shift(); if (id !== 'home' && id !== 'quick' && MI[id] && MI[id].g) { (S.set.vis ||= {})[id] = (S.set.vis[id] || 0) + 1; save(); } }
+    if (id !== view && !navBack) { NAV.push(view); if (NAV.length > 30) NAV.shift(); if (id !== 'home' && id !== 'quick' && MI[id] && MI[id].g) { (S.set.vis ||= {})[id] = (S.set.vis[id] || 0) + 1; } }
     navBack = false;
     if(id==='home' && view!=='home')toolTab='';
     if(id!=='home' && id!==view) rememberTool(findPending?.id===id ? findPending.tool : currentTool(id));
@@ -10375,8 +10495,8 @@ function toolKeys(name){
 }
 function rememberTool(key){
   if(!toolRow(key))return;
+  // Navigating must not advance the patient database version in another tab.
   S.set.recentTools=[key,...toolKeys('recentTools').filter(k=>k!==key)].slice(0,8);
-  save();
 }
 document.addEventListener('click',e=>{
   const tab=e.target.closest('[data-seg="sc2_t"]');
@@ -10433,10 +10553,10 @@ A.toolPin=b=>{
 
 /* Изолированный режим без записи в базу пациентов. */
 let realCards=null;
-function changeWorkspace(){
+async function changeWorkspace(){
   if(!realCards){
     if(cprS())return toast('Сначала завершите активный сеанс СЛР');
-    finishInput();
+    await finishInput();
     if(dirty)return toast('Не удалось сохранить карту. Сначала сохраните резервную копию.');
     const p=newPatient(1);
     p.name='Разовый расчёт';
@@ -10451,8 +10571,8 @@ function changeWorkspace(){
 }
 A.workspace=()=>{
   if(realCards && cprS())return toast('Сначала завершите активный сеанс СЛР');
-  const switchNow=()=>{
-    changeWorkspace();
+  const switchNow=async()=>{
+    await changeWorkspace();
     if(location.hash!=='#home')location.hash='#home';else render();
   };
   if(realCards)dlg('<h3>Вернуться к карте?</h3><p>Все данные разового расчёта будут удалены.</p>',[{t:'Отмена'},{t:'Выйти',f:switchNow}]);
@@ -10616,8 +10736,8 @@ function logStore(title,inputs,output){
   (D().calcLog||=[]).push({id:uid(),at:Date.now(),title,inputs,output,version:APP_VER});
   save();return true;
 }
-A.calcCapture=()=>{
-  finishInput();refreshOut();
+A.calcCapture=async()=>{
+  await finishInput();refreshOut();
   const inputs=[];
   for(const el of document.querySelectorAll('#main .mb [data-k],#main .mb [data-seg][aria-checked="true"],#main .mb [data-row]')){
     if(el.closest('#out'))continue;
@@ -10640,7 +10760,7 @@ A.calcCapture=()=>{
   const p=P();
   if(!inputs.length&&!output.trim())return;
   inputs.unshift('Масса '+(p.weight??'—')+' кг · Рост '+(p.height??'—')+' см · Возраст '+(p.age??'—')+' · Пол '+(p.sex||'—'));
-  if(logStore(title,inputs,output)){flushSave();toast(dirty?'Не удалось сохранить':'Расчёт сохранён');}
+  if(logStore(title,inputs,output)){await flushSave();toast(dirty?'Не удалось сохранить':'Расчёт сохранён');}
 };
 A.calcLog=()=>{
   const rows=logItems();
@@ -10930,21 +11050,21 @@ document.getElementById('dsel').addEventListener('change', e => { if (e.target.v
 try { if (navigator.storage && navigator.storage.persist && window.top === window.self) navigator.storage.persisted().then(ok => ok ? (persistState = 'разрешено') : navigator.storage.persist().then(g => { persistState = g ? 'разрешено' : 'не разрешено браузером'; })).catch(() => { }); } catch (e) { }
 go(location.hash.slice(1) || 'home');
 
-const BUILD = '7b0b10d9a8';
+const BUILD = '5de80aed53';
 if ('serviceWorker' in navigator && window.isSecureContext && window.top === window.self) {
   navigator.serviceWorker.register('sw.js').then(reg => {
-    const show = w => { if (!w) return; const u = document.getElementById('upd'); u.hidden = false; document.getElementById('updGo').onclick = () => { finishInput(); if (!dirty) w.postMessage('skip'); }; document.getElementById('updX').onclick = () => u.hidden = true; };
+    const show = w => { if (!w) return; const u = document.getElementById('upd'); u.hidden = false; document.getElementById('updGo').onclick = async () => { await finishInput(); if (!dirty && !writeConflict) w.postMessage('skip'); }; document.getElementById('updX').onclick = () => u.hidden = true; };
     if (reg.waiting && navigator.serviceWorker.controller) show(reg.waiting);
     reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) show(w); }); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => { }); });
   }).catch(() => { });
   let controlled = Boolean(navigator.serviceWorker.controller), reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
+  navigator.serviceWorker.addEventListener('controllerchange', async () => {
     // При первой установке открыта уже загруженная версия.
     if (!controlled) { controlled = true; return; }
     if (reloading || realCards) return;
-    finishInput();
-    if (dirty || storageReadFailed) return;
+    await finishInput();
+    if (reloading || dirty || storageReadFailed || writeConflict) return;
     reloading = true;
     location.reload();
   });

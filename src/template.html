@@ -24,6 +24,13 @@
   </div>
 </header>
 <aside id="saveProblem" class="call bad" hidden role="alert"><b>Изменения не сохранены на устройстве.</b> <button class="btn sm" data-a="retrySave">Повторить</button> <button class="btn sm" data-a="backup">Скачать текущие карты</button></aside>
+<aside id="writeConflict" class="call warn" hidden role="alert">
+  <b>Карты в другой вкладке изменились. Эта вкладка не перезапишет их.</b>
+  <span></span>
+  <button type="button" class="btn sm" data-a="showConflictDrafts">Черновики</button>
+  <button type="button" class="btn sm" data-a="exportCurrentDraft">Скачать черновик этой вкладки</button>
+  <button type="button" class="btn sm" data-a="conflictReload">Открыть актуальные карты</button>
+</aside>
 <main id="main"><p>Загрузка…</p></main>
 <nav id="nav" aria-label="Основные разделы">
   <a href="#home" data-v="home"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg>Разделы</a>

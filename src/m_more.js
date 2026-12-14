@@ -320,6 +320,7 @@ reg({
     const t = S.set.lastBackup;
     return sec('Сохранить', `<p class="mini">${t ? `Последняя копия: ${new Date(t).toLocaleString('ru-RU')}.` : 'Резервная копия ещё не сохранялась.'} ${S.set.lastClipboardCopy ? 'Последнее копирование в буфер: ' + new Date(S.set.lastClipboardCopy).toLocaleString('ru-RU') + '.' : ''} Файл можно отправить себе в мессенджер, почту, AirDrop или сохранить в «Файлы» / iCloud.</p><div class="row wrap"><button type="button" class="btn" data-a="backup">Все пациенты (.json)</button><button type="button" class="btn ghost" data-a="exportOne">Только «${esc(P().name)}»</button><button type="button" class="btn ghost" data-a="copyJson">Скопировать как текст</button></div>`) +
       sec('Загрузить на этом устройстве', `<label class="drop" id="drop"><input type="file" accept=".json,application/json,text/plain" id="restore"><b>Выбрать файл .json</b><span>или перетащите его сюда</span></label><details class="more"><summary>Вставить текст копии (если файл пришёл сообщением)</summary><div><label class="fld w"><span class="fi"><textarea id="pasteJson" rows="4" placeholder="Вставьте сюда текст, начинающийся с {"></textarea></span></label><button type="button" class="btn" data-a="pasteImport">Загрузить из текста</button></div></details>`) +
+      sec('Черновики при конфликте вкладок', '<p class="mini">Изменения из устаревшей вкладки сохранены отдельно. Они не заменяют актуальные карты.</p><button type="button" class="btn ghost" data-a="showConflictDrafts">Открыть черновики</button>') +
       sec('Как перенести', steps(['На старом устройстве: «Все пациенты (.json)» → отправить файл себе.', 'На новом: открыть приложение с экрана «Домой» → этот раздел → «Выбрать файл .json».', 'Совпадающих пациентов можно заменить или сохранить копией — приложение спросит.'])) + `<div id="out"></div>`;
   },
   out() { let s = ''; try { s = (JSON.stringify(S).length / 1024).toFixed(0); } catch (e) { } return `<p class="mini">Сейчас в памяти: ${Object.keys(S.pts).length} пациент(ов), ≈ ${s} КБ.${persistState ? ' Постоянное хранилище: ' + persistState + '.' : ''}</p>`; }
@@ -330,6 +331,52 @@ A.backup = async () => { const saved = await saveFile(new Blob([pack('backup', {
 A.exportOne = () => saveFile(new Blob([pack('patient', { patient: P() })], { type: 'application/json' }), `orit-${(P().name || 'pacient').replace(/[^\p{L}\p{N}]+/gu, '_')}-${today()}.json`);
 A.copyJson = async () => { const t = pack('backup', { pts: S.pts }); try { await navigator.clipboard.writeText(t); S.set.lastClipboardCopy = Date.now(); save(); toast('Скопировано — вставьте в сообщение себе'); } catch (e) { dlg(`<p>Скопируйте текст вручную:</p><textarea class="ta" rows="8">${esc(t)}</textarea>`, [{ t: 'Закрыть' }]); } };
 A.pasteImport = () => importText($('#pasteJson').value);
+function readConflictDraft(key) {
+  if (!key?.startsWith(DRAFT_PREFIX)) return null;
+  try {
+    const draft = JSON.parse(localStorage.getItem(key));
+    return draft?.type === 'icu-conflict-draft' && draft.cards ? draft : null;
+  } catch { return null; }
+}
+const exportConflictDraft = draft => saveFile(
+  new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' }),
+  'orit-chernovik-' + draft.at.replace(/[^0-9T]/g, '-') + '.json'
+);
+A.exportCurrentDraft = () => {
+  const draft = makeConflictDraft();
+  if (!Object.keys(draft.cards).length) return toast('В этой вкладке нет черновика карт');
+  return exportConflictDraft(draft);
+};
+A.showConflictDrafts = () => {
+  const drafts = [];
+  try {
+    for (let i=0; i<localStorage.length; i++) {
+      const key=localStorage.key(i), draft=readConflictDraft(key);
+      if (draft) drafts.push({key,draft});
+    }
+  } catch {
+    return toast('Не удалось прочитать локальные черновики');
+  }
+  drafts.sort((a,b) => String(b.draft.at).localeCompare(String(a.draft.at)));
+  const rows = drafts.map(({key,draft}) => `<div class="row wrap"><span>${esc(new Date(draft.at).toLocaleString('ru-RU'))} · карт: ${Object.keys(draft.cards).length}</span> <button type="button" class="btn sm" data-a="viewConflictDraft" data-id="${esc(key)}">Просмотреть</button></div>`).join('');
+  dlg('<h3>Черновики из других вкладок</h3><p>Хранятся на устройстве без шифрования. Сравните с актуальной картой и перенесите нужные сведения вручную.</p>' + (rows || '<p>Черновиков пока нет.</p>'), [{ t: 'Закрыть' }]);
+};
+A.viewConflictDraft = b => {
+  const key=b.dataset.id, draft=readConflictDraft(key);
+  if (!draft) return A.showConflictDrafts();
+  const names = Object.values(draft.cards).map(p=>esc(p.name || 'Карта')).join(', ');
+  dlg(`<h3>Черновик, не актуальная карта</h3><p>${names}</p><textarea class="ta" rows="10" readonly aria-label="Содержимое черновика">${esc(JSON.stringify(draft.cards, null, 2))}</textarea>`, [
+    {t:'К списку',f:A.showConflictDrafts},
+    {t:'Скачать',f:()=>exportConflictDraft(draft)},
+    {t:'Удалить черновик',cls:'danger',f:()=>dlg('<p>Удалить только этот черновик? Актуальные карты не изменятся.</p>',[
+      {t:'Отмена',f:A.showConflictDrafts},
+      {t:'Удалить',cls:'danger',f:()=>{
+        try { localStorage.removeItem(key); } catch { toast('Не удалось удалить черновик'); }
+        A.showConflictDrafts();
+      }}
+    ])}
+  ]);
+};
 function importSummary(patient) {
   const days = Object.entries(patient.days);
   let measure = '', given = '';

@@ -1,9 +1,9 @@
 /* Изолированный режим без записи в базу пациентов. */
 let realCards=null;
-function changeWorkspace(){
+async function changeWorkspace(){
   if(!realCards){
     if(cprS())return toast('Сначала завершите активный сеанс СЛР');
-    finishInput();
+    await finishInput();
     if(dirty)return toast('Не удалось сохранить карту. Сначала сохраните резервную копию.');
     const p=newPatient(1);
     p.name='Разовый расчёт';
@@ -18,8 +18,8 @@ function changeWorkspace(){
 }
 A.workspace=()=>{
   if(realCards && cprS())return toast('Сначала завершите активный сеанс СЛР');
-  const switchNow=()=>{
-    changeWorkspace();
+  const switchNow=async()=>{
+    await changeWorkspace();
     if(location.hash!=='#home')location.hash='#home';else render();
   };
   if(realCards)dlg('<h3>Вернуться к карте?</h3><p>Все данные разового расчёта будут удалены.</p>',[{t:'Отмена'},{t:'Выйти',f:switchNow}]);
@@ -183,8 +183,8 @@ function logStore(title,inputs,output){
   (D().calcLog||=[]).push({id:uid(),at:Date.now(),title,inputs,output,version:APP_VER});
   save();return true;
 }
-A.calcCapture=()=>{
-  finishInput();refreshOut();
+A.calcCapture=async()=>{
+  await finishInput();refreshOut();
   const inputs=[];
   for(const el of document.querySelectorAll('#main .mb [data-k],#main .mb [data-seg][aria-checked="true"],#main .mb [data-row]')){
     if(el.closest('#out'))continue;
@@ -207,7 +207,7 @@ A.calcCapture=()=>{
   const p=P();
   if(!inputs.length&&!output.trim())return;
   inputs.unshift('Масса '+(p.weight??'—')+' кг · Рост '+(p.height??'—')+' см · Возраст '+(p.age??'—')+' · Пол '+(p.sex||'—'));
-  if(logStore(title,inputs,output)){flushSave();toast(dirty?'Не удалось сохранить':'Расчёт сохранён');}
+  if(logStore(title,inputs,output)){await flushSave();toast(dirty?'Не удалось сохранить':'Расчёт сохранён');}
 };
 A.calcLog=()=>{
   const rows=logItems();

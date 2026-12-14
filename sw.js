@@ -1,13 +1,13 @@
 const SCOPE = new URL(self.registration.scope);
 const PREFIX = 'icu-pwa:' + SCOPE.href + ':';
-const CACHE = PREFIX + '7b0b10d9a8';
+const CACHE = PREFIX + '5de80aed53';
 const LEGACY_CACHE = /^icu-[a-f0-9]{10}$/;
 const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 const PATHS = new Set(FILES.map(file => new URL(file, SCOPE).pathname));
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(file =>
-    new Request(new URL(file + '?v=7b0b10d9a8', SCOPE), {cache:'reload'})
+    new Request(new URL(file + '?v=5de80aed53', SCOPE), {cache:'reload'})
   ))));
 });
 self.addEventListener('activate', event => {

@@ -27,18 +27,18 @@ SW_REG = r"""
 const BUILD = '__BUILD__';
 if ('serviceWorker' in navigator && window.isSecureContext && window.top === window.self) {
   navigator.serviceWorker.register('sw.js').then(reg => {
-    const show = w => { if (!w) return; const u = document.getElementById('upd'); u.hidden = false; document.getElementById('updGo').onclick = () => { finishInput(); if (!dirty) w.postMessage('skip'); }; document.getElementById('updX').onclick = () => u.hidden = true; };
+    const show = w => { if (!w) return; const u = document.getElementById('upd'); u.hidden = false; document.getElementById('updGo').onclick = async () => { await finishInput(); if (!dirty && !writeConflict) w.postMessage('skip'); }; document.getElementById('updX').onclick = () => u.hidden = true; };
     if (reg.waiting && navigator.serviceWorker.controller) show(reg.waiting);
     reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) show(w); }); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => { }); });
   }).catch(() => { });
   let controlled = Boolean(navigator.serviceWorker.controller), reloading = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
+  navigator.serviceWorker.addEventListener('controllerchange', async () => {
     // При первой установке открыта уже загруженная версия.
     if (!controlled) { controlled = true; return; }
     if (reloading || realCards) return;
-    finishInput();
-    if (dirty || storageReadFailed) return;
+    await finishInput();
+    if (reloading || dirty || storageReadFailed || writeConflict) return;
     reloading = true;
     location.reload();
   });

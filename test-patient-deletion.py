@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from threading import Thread
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -72,16 +72,16 @@ try:
         delete_button('drop').tap()
         dialog_button('Удалить').tap()
         assert state() == original and delete_button('drop').is_visible()
-        assert 'Не удалось сохранить' in page.locator('#toast').inner_text()
+        expect(page.locator('#toast')).to_contain_text('Не удалось сохранить')
         page.evaluate('window.restoreTestStorage()')
 
         delete_button('drop').tap()
         dialog_button('Удалить').tap()
-        assert delete_button('drop').count() == 0, 'Confirmed deletion must remove the selected row'
+        expect(delete_button('drop')).to_have_count(0)
         expected = {**original, 'pts': {'keep': original['pts']['keep']}}
-        assert state() == expected
+        assert {k:v for k,v in state().items() if k != '_rev'} == expected
         page.reload()
-        assert delete_button('drop').count() == 0 and state() == expected
+        assert delete_button('drop').count() == 0 and {k:v for k,v in state().items() if k != '_rev'} == expected
 
         page.evaluate("""() => {
             const saved = window.__icu.S();
@@ -91,11 +91,13 @@ try:
         page.reload()
         delete_button('keep').tap()
         dialog_button('Удалить').tap()
+        expect(delete_button('keep')).to_have_count(0)
         assert state()['cur'] == 'other' and delete_button('other').is_visible()
         assert delete_button('keep').count() == 0
 
         delete_button('other').tap()
         dialog_button('Удалить').tap()
+        expect(delete_button('other')).to_have_count(0)
         saved = state()
         assert 'other' not in saved['pts'] and len(saved['pts']) == 1
         assert saved['cur'] in saved['pts'] and saved['pts'][saved['cur']]['days'] == {}

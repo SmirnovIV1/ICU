@@ -286,7 +286,7 @@ input,select,textarea{font-size:16px}
 @media (pointer:coarse){input,select,textarea{font-size:16px!important}}
 
 input[aria-invalid="true"]{outline:2px solid var(--bad)}
-#saveProblem:not([hidden]){position:sticky;top:0;z-index:25;margin:0}
+#saveProblem:not([hidden]),#writeConflict:not([hidden]){position:sticky;top:0;z-index:25;margin:0}
 
 /* Навигация и каталог */
 .finderIcon{color:var(--acc);flex:none}
@@ -359,7 +359,7 @@ details.extraPanel{border-radius:var(--r);border:1px solid var(--line);backgroun
 .ageWarn{color:var(--warn)!important;font-weight:600}
 .logText{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
 .trendBtn{margin:0 0 10px}
-@media print{body{margin:0!important;padding:0!important}#printArea{margin:0!important;padding:0!important}#saveProblem{display:none!important}}
+@media print{body{margin:0!important;padding:0!important}#printArea{margin:0!important;padding:0!important}#saveProblem,#writeConflict{display:none!important}}
 .drugChoice{width:100%;text-align:left;cursor:pointer}
 
 /* Перенос длинных результатов и подписей без прокрутки всей страницы. */

@@ -42,7 +42,7 @@ const NAV = []; let navBack = false;
   const g0 = go;
   go = function (v) {
     const id = MI[v] ? v : 'home';
-    if (id !== view && !navBack) { NAV.push(view); if (NAV.length > 30) NAV.shift(); if (id !== 'home' && id !== 'quick' && MI[id] && MI[id].g) { (S.set.vis ||= {})[id] = (S.set.vis[id] || 0) + 1; save(); } }
+    if (id !== view && !navBack) { NAV.push(view); if (NAV.length > 30) NAV.shift(); if (id !== 'home' && id !== 'quick' && MI[id] && MI[id].g) { (S.set.vis ||= {})[id] = (S.set.vis[id] || 0) + 1; } }
     navBack = false;
     if(id==='home' && view!=='home')toolTab='';
     if(id!=='home' && id!==view) rememberTool(findPending?.id===id ? findPending.tool : currentTool(id));

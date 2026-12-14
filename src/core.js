@@ -1,5 +1,5 @@
 /* Ядро: хранение, поля, отрисовка, маршрутизация */
-const APP_VER = '1.30-rc.8.1';
+const APP_VER = '1.30-rc.8.2';
 const LS = 'icuref1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -20,10 +20,14 @@ function newPatient(n) {
   return { id, events: [], hand: {}, name: 'Пациент ' + n, bed: '', hist: '', sex: 'm', age: null, height: null, weight: null, admit: today(), dx: '', crBase: null, apttN: null, flags: {}, day: today(), days: {}, lines: [] };
 }
 let storageReadFailed = false;
+let storedRaw = null;
+let writeConflict = false;
+let conflictDraftKey;
+const DRAFT_PREFIX = LS + ':conflict:';
 function load() {
   if (typeof localStorage === 'undefined') return null;
   try {
-    const raw = localStorage.getItem(LS);
+    const raw = storedRaw = localStorage.getItem(LS);
     if (raw == null || raw === '') return null;
     const s = JSON.parse(raw);
     if (s && s.pts && typeof s.pts === 'object' && !Array.isArray(s.pts) &&
@@ -57,17 +61,76 @@ function ensureCurrentPatient(state) {
 }
 let saveT;
 let dirty = false;
+function makeConflictDraft() {
+  const prior = JSON.parse(storedRaw || '{}').pts || {};
+  const cards = Object.fromEntries(Object.entries(S.pts).filter(([id, p]) =>
+    JSON.stringify(prior[id]) !== JSON.stringify(p)));
+  // Intentionally not an importable patient backup; review and transfer manually.
+  return { type: 'icu-conflict-draft', version: 1, at: new Date().toISOString(), cards };
+}
+function preserveConflictDraft() {
+  try {
+    const draft = makeConflictDraft();
+    if (!Object.keys(draft.cards).length) return 'empty';
+    conflictDraftKey ||= DRAFT_PREFIX + Date.now().toString(36) + '-' + uid();
+    localStorage.setItem(conflictDraftKey, JSON.stringify(draft));
+    return 'saved';
+  } catch { return 'failed'; }
+}
+function showWriteConflict() {
+  writeConflict = true;
+  const result = preserveConflictDraft();
+  const banner = document.getElementById('writeConflict');
+  if (banner) {
+    banner.hidden = false;
+    const message = banner.querySelector('span');
+    if (message) message.textContent = result === 'saved'
+      ? 'Локальные правки сохранены отдельно в «Черновиках».'
+      : result === 'empty' ? 'Изменений в картах для черновика нет.'
+      : 'Не удалось сохранить черновик. Не закрывайте вкладку; скачайте черновик этой вкладки, прежде чем обновлять.';
+    const reload = banner.querySelector('[data-a="conflictReload"]');
+    if (reload) reload.disabled = result === 'failed';
+  }
+  return false;
+}
+function saveWarning() {
+  const banner = document.getElementById('saveProblem');
+  if (banner) banner.hidden = false;
+  return false;
+}
+function commitState(makeNext) {
+  const commit = () => {
+    if (realCards || storageReadFailed) return false;
+    try {
+      // Read and write under the same lock in browsers that provide Web Locks.
+      const raw = localStorage.getItem(LS);
+      if (writeConflict || raw !== storedRaw) return showWriteConflict();
+      const next = makeNext();
+      if (!next) return false;
+      if (JSON.stringify(next) !== raw) {
+        const updated = { ...next, _rev: Date.now().toString(36) + '-' + uid() };
+        const encoded = JSON.stringify(updated);
+        localStorage.setItem(LS, encoded);
+        storedRaw = encoded;
+        S = updated;
+      } else {
+        S = next;
+      }
+      dirty = false;
+      const banner = document.getElementById('saveProblem');
+      if (banner) banner.hidden = true;
+      return true;
+    } catch { return saveWarning(); }
+  };
+  try {
+    const locks = globalThis.navigator?.locks;
+    return locks ? locks.request(LS + ':write', commit).catch(saveWarning) : Promise.resolve(commit());
+  } catch { return Promise.resolve(saveWarning()); }
+}
 function flushSave() {
   clearTimeout(saveT);
-  if (realCards || storageReadFailed || !dirty) return;
-  const banner = document.getElementById('saveProblem');
-  try {
-    localStorage.setItem(LS, JSON.stringify(S));
-    dirty = false;
-    if (banner) banner.hidden = true;
-  } catch {
-    if (banner) banner.hidden = false;
-  }
+  if (realCards || storageReadFailed || !dirty) return Promise.resolve(false);
+  return commitState(() => dirty ? S : null);
 }
 function save() {
   if(realCards)return;
@@ -78,7 +141,7 @@ function save() {
 function finishInput() {
   const el = document.activeElement;
   if (el?.matches('input, textarea')) el.blur();
-  flushSave();
+  return flushSave();
 }
 window.addEventListener('pagehide', finishInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) finishInput(); });
@@ -420,7 +483,14 @@ const activeLine = (...ty) => P().lines.some(l => !l.out && ty.includes(l.ty));
 const MODS = [], MI = {};
 function reg(m) { MODS.push(m); MI[m.id] = m; }
 const GROUPS = ['Пациент', 'Шкалы', 'Питание', 'Инфузия и баланс', 'Электролиты и КОС', 'Диабет и глюкоза', 'Кровь', 'Гемодинамика', 'Профилактика', 'Антибиотики', 'Катетеры и карта'];
-const A = { retrySave: flushSave }; // действия по data-a
+const A = {
+  retrySave: flushSave,
+  conflictReload: async () => {
+    await finishInput();
+    if (preserveConflictDraft() === 'failed') { showWriteConflict(); return; }
+    location.reload();
+  }
+}; // действия по data-a
 
 /* ---------- баланс (нужен ядру) ---------- */
 const BAL_IN = [['inf', 'Инфузия'], ['drug', 'Препараты в разведении'], ['en', 'Энтерально в зонд'], ['po', 'Per os'], ['pn', 'Парентеральное питание'], ['blood', 'Кровь и компоненты'], ['oth', 'Другое']];
