@@ -1,5 +1,5 @@
 /* Ядро: хранение, поля, отрисовка, маршрутизация */
-const APP_VER = '1.30-rc.8.4';
+const APP_VER = '1.30-rc.8.7';
 const LS = 'icuref1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -357,14 +357,17 @@ function crcl() { const p = P(); const w = C.cgWeight(p.weight, p.height, p.sex)
 
 /* ---------- элементы формы ---------- */
 const lab = k => (F[k] && F[k].l) || k;
+let labFieldId = 0;
 function num(k, o = {}) {
   const f = F[k] || {}; const v = get(k); const u = o.u ?? f.u ?? '';
-  let extra = '';
+  const ref = u === labUnit(k) ? labInterval(k) : null;
+  const refId = ref ? 'labref-' + (++labFieldId) : '';
+  let extra = ref ? labHint(k, ref, refId) : '';
   if (TRACK.has(k) && !(F[k] && F[k].p)) { const hs = hist(k).filter(x => !x.legacy); extra += `<small><a href="#quick" data-a="qGo" data-k2="${k}">Новый замер</a> · <a href="#dyn">История и исправление</a></small>`; if (hs.length > 1 || (hs.length === 1 && hs[0].t)) extra += `<small class="obsn">${hs.length > 1 ? `замеров: ${hs.length} · ` : ''}${hs[hs.length - 1].t ? 'последний ' + hs[hs.length - 1].t : ''}</small>`; }
   if (BPK.has(k)) extra += `<small>${vasoTag()}</small>`;
   if(TRACK.has(k)&&isN(v))extra+=ageMark(k);
   const au = !isN(v) ? auto(k) : null; if (au) extra += `<small class="auto">авто: ${au[1]}</small>`;
-  return `<label class="fld${o.w ? ' w' : ''}${au ? ' hasauto' : ''}"><span class="fl">${o.l || f.l || k}</span><span class="fi"><input type="text" inputmode="decimal" autocomplete="off" data-k="${k}" value="${isN(v) ? String(v).replace('.', ',') : ''}" placeholder="${au ? fmt(au[0], Math.abs(au[0]) < 10 ? 1 : 0) : o.ph || f.ph || ''}">${u ? `<em>${u}</em>` : ''}</span>${o.h ? `<small>${o.h}</small>` : ''}${extra}</label>`;
+  return `<label ${ref ? 'data-lab-field' : ''} class="fld${o.w ? ' w' : ''}${au ? ' hasauto' : ''}"><span class="fl">${o.l || f.l || k}</span><span class="fi"><input type="text" inputmode="decimal" autocomplete="off" data-k="${k}"${ref ? ` aria-label="${esc(o.l || f.l || k)}" aria-describedby="${refId} ${refId}-status"` : ''} value="${isN(v) ? String(v).replace('.', ',') : ''}" placeholder="${au ? fmt(au[0], Math.abs(au[0]) < 10 ? 1 : 0) : o.ph || f.ph || ''}">${u ? `<em>${u}</em>` : ''}</span>${o.h ? `<small>${o.h}</small>` : ''}${extra}</label>`;
 }
 function txt(k, o = {}) {
   const f = F[k] || {}; const v = get(k);
@@ -572,6 +575,7 @@ function refreshOut() {
   const sb = $('#sbar'); if (sb && m.sum) { let t = ''; try { t = m.sum(); } catch (e) { } sb.textContent = compactViews.has(view) ? (t ? t+' · ' : '')+'Результаты ↓' : t ? t + '  ↓' : ''; sb.hidden = !t && !compactViews.has(view); }
   panelCounts();
   updateAgeMarks();
+  updateLabFlags();
   hdr();
 }
 function go(v) { view = MI[v] ? v : 'home'; render(); }
@@ -615,6 +619,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.matches('input[inputmode="decimal"]') && !validNumber(el)) { refreshOut(); return; }
+  if (el.matches('input[data-of],input[data-q],input[data-measurement]')) updateLabFlags();
   if (el.dataset.row && el.dataset.t === 'n') { previewNumber(el); return; }
   if (el.dataset.k && el.inputMode === 'decimal' && !el.dataset.t) { previewNumber(el); return; }
   if (el.dataset && el.dataset.row && el.dataset.t !== 'c') { setRow(el); refreshOut(); return; }
@@ -632,6 +637,7 @@ document.addEventListener('change', e => {
       const current = n(k);
       el.value = current === null ? '' : String(current).replace('.', ',');
       if (current !== null) toast('Удалить отдельный замер можно в истории.');
+      refreshOut();
       return;
     }
     set(k,v);
@@ -667,3 +673,209 @@ function dlg(html, btns) {
   d.onclick = e => { const b = e.target.closest('[data-i]'); if (b) { const action = btns[+b.dataset.i]; if (action.validate && !action.validate()) return; close(); action.f?.(); } else if (e.target === d) close(); };
 }
 function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(el._t); el._t = setTimeout(() => el.hidden = true, 2600); }
+
+// Adult examples, not decision limits. Local ranges are device preferences, never measurements.
+const REF_SOURCES = [
+ ['Wirral NHS · Clinical Biochemistry 2025','https://www.wuth.nhs.uk/media/33449/clinical-biochemistry-handbook-2025v24.pdf'],
+ ['Chester NHS · Arterial blood gas ranges','https://www.coch.nhs.uk/media/220306/pathology-handbook-2024.pdf#page=35'],
+ ['Gloucestershire NHS · Haematology','https://www.gloshospitals.nhs.uk/our-services/services-we-offer/pathology/haematology/haematology-reference-ranges/']
+];
+const REF_INTERVALS = {
+ cr_m:[59,104,'Креатинин · муж.','сыворотка',0],
+ cr_f:[45,84,'Креатинин · жен.','сыворотка',0],
+ urea:[2.5,7.8,'Мочевина','сыворотка',0],
+ alb:[35,50,'Альбумин','сыворотка',0],
+ lac:[0.5,2.2,'Лактат','цельная кровь',0],
+ bili:[5,21,'Билирубин общий','сыворотка',0],
+ k:[3.5,5.3,'Калий K⁺','сыворотка',0,'k'],
+ mg:[0.7,1,'Магний общий','сыворотка',0,'mg'],
+ cl:[95,108,'Хлорид Cl⁻','сыворотка',0,'cl'],
+ na:[133,146,'Натрий Na⁺','сыворотка',0],
+ phos:[0.8,1.5,'Фосфор (фосфат)','сыворотка',0,'ph'],
+ cai:[1.2,1.3,'Кальций ионизированный','артериальная кровь',1,'ca'],
+ ph:[7.35,7.45,'pH','артериальная кровь',1],
+ plt:[140,400,'Тромбоциты','цельная кровь',2],
+ wbc:[3.6,11,'Лейкоциты','цельная кровь',2],
+ aptt:[22,36,'АЧТВ','плазма',2],
+ fib:[1.5,4.5,'Фибриноген','плазма',2],
+ hb_m:[130,180,'Гемоглобин · муж.','цельная кровь',2],
+ hb_f:[115,165,'Гемоглобин · жен.','цельная кровь',2],
+ hct_m:[40,54,'Гематокрит · муж.','цельная кровь',2],
+ hct_f:[37,47,'Гематокрит · жен.','цельная кровь',2]
+};
+REF_SOURCES.push(
+  ['Gloucestershire NHS · Calcium','https://www.gloshospitals.nhs.uk/our-services/services-we-offer/pathology/tests-and-investigations/calcium/'],
+  ['Michigan Medicine · Blood gas','https://www.pathology.med.umich.edu/static/apps/handbook/Tables/BloodGasRefRange.html']
+);
+// These are comparison intervals, not medical decision or treatment thresholds.
+Object.assign(REF_INTERVALS,{
+  ca:[2.2,2.63,'Кальций общий','сыворотка / плазма, без коррекции',3],
+  cg_pt:[9,13,'Протромбиновое время','плазма',2,null,'с'],
+  crp:[null,5,'С-реактивный белок','сыворотка / плазма',0],
+  paco2:[35,45,'PaCO₂','артериальная кровь',4],
+  hco3:[22,26,'HCO₃⁻','газы крови',4],
+  vph:[7.32,7.42,'Венозный pH','венозная кровь',4],
+  vhco3:[22,26,'Венозный HCO₃⁻','венозная кровь',4],
+  vlac:[0.5,2.2,'Венозный лактат','венозная кровь',4]
+});
+const LAB_LOCAL={
+  pao2:['PaO₂','артериальная кровь · возраст и FiO₂'],
+  sao2:['SaO₂','артериальная кровь · FiO₂'],
+  scvo2:['ScvO₂ / SvO₂','уточните место забора'],
+  pvco2:['PvCO₂','центральная вена'],
+  pvo2:['PvO₂','венозная кровь · место забора'],
+  vpo2:['Венозный PvO₂','венозная кровь · место забора'],
+  be:['BE','газы крови · тип BE'],
+  vbe:['Венозный BE','венозная кровь · тип BE'],
+  pct:['Прокальцитонин','по методу лаборатории'],
+  inr:['МНО','плазма · не цель терапии'],
+  pti:['ПТИ','плазма · по методу лаборатории'],
+  glu:['Глюкоза','учтите пробу и приём пищи'],
+  ket:['β-гидроксибутират','кровь · условия забора'],
+  cys:['Цистатин C','учтите метод и возраст'],
+  ucr:['Креатинин мочи','моча · условия сбора'],
+  cl_ur:['Хлорид мочи','разовая проба мочи','ммоль/л'],
+  ck:['КФК','учтите пол и метод','Ед/л'],
+  hp_aptt:['АЧТВ контрольного забора','плазма · не цель терапии','с'],
+  pp_a5:['FIBTEM A5','по методике прибора','мм'],
+  pp_ct:['EXTEM CT','по методике прибора','с'],
+  pp_ly:['EXTEM ML','по методике прибора','%'],
+  pp_mcf:['EXTEM MCF','по методике прибора','мм']
+};
+for(const [key,[title,sample]] of Object.entries(LAB_LOCAL)) REF_INTERVALS[key]=[null,null,title,sample];
+const LAB_ALIAS={crBase:'cr',cr48:'cr',plt0:'plt',t4_nadir:'plt',an_ht0:'hct'};
+const LAB_CONFIRM=new Set(['ph','cai','lac','pao2','sao2','scvo2','pvo2','vpo2','glu','ket','ucr','be','vbe','cys']);
+const labUnit=k=>F[LAB_ALIAS[k]||k]?.u ?? LAB_LOCAL[k]?.[2] ?? REF_INTERVALS[k]?.[6] ?? '';
+function validLabBounds(r) {
+  const {lo,hi,strict,key}=r;
+  if((lo!==null&&!isN(lo))||(hi!==null&&!isN(hi))||(lo===null&&hi===null))return false;
+  if(r.legacy && !(lo>0 && hi>lo && !strict))return false;
+  if(lo!==null&&hi!==null&&lo>=hi)return false;
+  if(strict&&hi===null)return false;
+  if(!['be','vbe'].includes(key)&&(lo<0||(hi!==null&&hi<=0)))return false;
+  if(['ph','vph'].includes(key)&&[lo,hi].some(x=>x!==null&&!(x>0&&x<=14)))return false;
+  if(['sao2','scvo2','hct','pp_ly'].includes(key)&&Math.max(lo,hi)>100)return false;
+  return true;
+}
+function labInterval(k) {
+  if(k==='dx_dd'){
+    const limit=$('input[data-k="dx_ddLimit"]');
+    return {key:k,title:'D-димер',lo:null,hi:limit?parse(limit.value):n('dx_ddLimit'),mode:'Карта за сутки',sample:'единицы бланка'};
+  }
+  const key=LAB_ALIAS[k]||k;
+  const id = ['hb','hct','cr','ck'].includes(key) ? key+'_'+P().sex : key;
+  if (!Object.hasOwn(REF_INTERVALS,key==='ck'?key:id)) return null;
+  const [low,high,title,sample,source,legacy] = REF_INTERVALS[key==='ck'?key:id];
+  const storage = LS+':lab:v1:'+id;
+  const r={key,lo:low,hi:high,title:title+(key==='ck'?(P().sex==='m'?' · муж.':' · жен.'):''),
+    sample,source,storage,mode:source===undefined?'По бланку':'Пример',legacy,low,high,strict:key==='crp'};
+  if (legacy && (n(legacy+'_lo')!==null || n(legacy+'_hi')!==null)) {
+    r.lo=n(legacy+'_lo'); r.hi=n(legacy+'_hi'); r.mode='Карта за сутки';
+  } else if (isN(P().age) && P().age<18) return null;
+  else {
+    try {
+      const pair=JSON.parse(localStorage.getItem(storage));
+      if (pair!==null) {
+        if (!Array.isArray(pair)||!(pair.length===2||(pair.length===3&&pair[2]===true)))throw Error();
+        [r.lo,r.hi]=pair; r.strict=pair.length===3;
+        if(!validLabBounds(r))throw Error();
+        r.mode='Лаборатория';
+      }
+    } catch { r.lo=r.hi=null; r.mode='Настройки недоступны'; }
+  }
+  return r;
+}
+function labRangeText({lo,hi,strict}) {
+  if(hi===null)return '≥ '+fmt(lo,4);
+  const end=(strict?'&lt; ':'')+fmt(hi,4);
+  return lo===null?(strict?'':'≤ ')+end:fmt(lo,4)+(lo<0||hi<0?' … ':'–')+end;
+}
+function labHint(k,r,id,readonly=false) {
+  const valid=validLabBounds(r);
+  const label=valid?labRangeText(r):r.mode==='По бланку'?'Указать референс':'Проверьте границы';
+  const text='<strong>'+label+'</strong> '+labUnit(k);
+  let link=readonly?text:'<a href="#lab" data-a="labEdit" data-lab="'+k+'" aria-label="Изменить референс: '+r.title+'">'+text+(valid?' <span>Изменить</span>':'')+'</a>';
+  if(k==='dx_dd')link=valid?'ВГН: '+label:'Укажите ВГН в соседнем поле';
+  const ask=valid&&!readonly&&LAB_CONFIRM.has(k)&&r.mode!=='Карта за сутки'&&P().age>=18;
+  return '<small class="labRef" id="'+id+'">'+link+'<span>'+r.mode+' · '+r.sample+(r.mode==='Карта за сутки'?'':' · 18+')+'</span>'+
+    (ask?'<button type="button" class="labMatch" data-a="labMatch" aria-pressed="false">Применить к этой пробе</button>':'')+
+    '</small><small class="labFlag" id="'+id+'-status" role="status" hidden></small>';
+}
+A.labMatch=b=>{
+  const active=b.getAttribute('aria-pressed')!=='true';
+  b.setAttribute('aria-pressed',String(active)); b.textContent=active?'Сравнение включено · отменить':'Применить к этой пробе';
+  updateLabFlags();
+};
+function updateLabFlags(refresh=false) {
+  document.querySelectorAll('input[data-q],input[data-of],input[data-measurement]').forEach(input=>{
+    const field=input.closest('.qrow,.fld');
+    if(!field||field.hasAttribute('data-lab-field'))return;
+    const k=input.dataset.q||input.dataset.of||input.dataset.measurement, r=labInterval(k);
+    if(!r)return;
+    const id='labref-'+(++labFieldId);
+    field.dataset.labField='';
+    input.setAttribute('aria-describedby',id+' '+id+'-status');
+    field.insertAdjacentHTML('beforeend',labHint(k,r,id,!!input.dataset.measurement));
+  });
+  document.querySelectorAll('[data-lab-field]').forEach(field => {
+    const input=$('input[data-k],input[data-q],input[data-of],input[data-measurement]',field);
+    if(!input||!$('.labFlag',field))return;
+    const k=input.dataset.k||input.dataset.q||input.dataset.of||input.dataset.measurement;
+    const ref=labInterval(k), value=parse(input.value);
+    const hint=$('.labRef',field);
+    if(refresh&&!ref&&hint){
+      $('.labFlag',field).remove(); hint.remove();
+      delete field.dataset.labFlag; delete field.dataset.labField;
+      input.removeAttribute('aria-describedby'); return;
+    }
+    if((refresh||k==='dx_dd')&&ref&&hint){
+      $('.labFlag',field).remove();
+      hint.outerHTML=labHint(k,ref,hint.id,!!input.dataset.measurement);
+    }
+    const status=$('.labFlag',field);
+    const adult=isN(P().age)&&P().age>=18;
+    const matchingContext=ref?.mode==='Карта за сутки'||(adult&&(!LAB_CONFIRM.has(k)||!!$('.labMatch[aria-pressed=true]',field)));
+    const valid=ref&&validLabBounds(ref)&&isN(value)&&(value>0||['be','vbe'].includes(k)||(value===0&&['crp','pct','ket','pp_ly','dx_dd','plt','wbc','vlac','lac'].includes(ref.key)));
+    const direction=!valid||!matchingContext?'':ref.lo!==null&&value<ref.lo?'low':
+      ref.hi!==null&&(value>ref.hi||(ref.strict&&value===ref.hi))?'high':'';
+    if(direction)field.dataset.labFlag=direction;
+    else delete field.dataset.labFlag;
+    const message=direction==='low'?'↓ Ниже референса':direction==='high'?'↑ Выше референса':
+      valid&&!matchingContext?adult?['ph','cai','lac'].includes(k)?'Без оценки: уточните тип пробы':'Без оценки: сверьте условия пробы':'Без оценки: нужен возраст 18+':'';
+    if(status.textContent!==message)status.textContent=message;
+    status.hidden=!message;
+  });
+}
+A.labEdit=b=>{
+  const k=b.dataset.lab,r=labInterval(k);
+  if(!r||k==='dx_dd')return;
+  const source=REF_SOURCES[r.source],day=r.mode==='Карта за сутки';
+  const field=(id,label,v)=>'<label class="fld"><span class="fl">'+r.title+' · '+label+' граница</span><span class="fi"><input id="'+id+'" type="text" inputmode="'+(['be','vbe'].includes(k)?'text':'decimal')+'" value="'+(isN(v)?String(v).replace('.',','):'')+'"></span></label>';
+  function write(pair) {
+    if(day) {
+      set(r.legacy+'_lo',pair?.[0]??null); set(r.legacy+'_hi',pair?.[1]??null);
+    } else {
+      try { if(pair)localStorage.setItem(r.storage,JSON.stringify(pair)); else localStorage.removeItem(r.storage); }
+      catch { $('#refError').textContent='Не удалось сохранить настройки.'; return false; }
+    }
+    // Never re-render the entry form here: it owns unsaved measurements.
+    const entry=b.closest('.qrow')||document.querySelector('[data-of]');
+    updateLabFlags(true);
+    if(!entry)refreshOut();
+    return true;
+  }
+  const example=source?'Пример 18+: '+labRangeText({lo:r.low,hi:r.high,strict:k==='crp'})+' · <a target="_blank" rel="noopener noreferrer" href="'+source[1]+'">'+source[0]+'</a>. ':'';
+  dlg('<b>'+r.title+' · '+r.sample+' '+labUnit(k)+'</b>'+
+    '<p>'+(day?'Сохранено в карте за эти сутки. Сброс вернёт настройки устройства.':'Для взрослых во всех картах на этом устройстве, кроме суток с собственными границами.')+'</p>'+
+    field('refLo','нижняя',r.lo)+field('refHi','верхняя',r.hi)+
+    (r.legacy?'':'<p>Для одностороннего интервала оставьте другую границу пустой.</p><label><input type="checkbox" id="refStrict" '+(r.strict?'checked':'')+'> Верхняя граница не включена (&lt;)</label>')+
+    '<p><small>'+example+'Сверьте метод и пробу с бланком. Не цель лечения. Настройки устройства не меняют пороги расчётов.</small></p><div role="alert" id="refError"></div>',
+    [{t:'Отмена'},{t:'Сбросить',validate:()=>write(null)},{t:'Сохранить',validate:()=>{
+      const values=['#refLo','#refHi'].map(id=>$(id).value.trim().replace(',','.'));
+      const [lo,hi]=values.map(v=>v===''?null:Number(v)),strict=!!$('#refStrict')?.checked;
+      if(!values.every(v=>v===''||/^-?\d+(\.\d{1,4})?$/.test(v))||!validLabBounds({...r,lo,hi,strict})){
+        $('#refError').textContent=(r.legacy?'Нужны две положительные границы. ':'Укажите корректные границы. ')+'Нижняя меньше верхней. До 4 знаков после запятой.';return false;
+      }
+      return write(strict?[lo,hi,true]:[lo,hi]);
+    }}]);
+};
