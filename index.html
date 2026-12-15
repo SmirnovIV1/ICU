@@ -385,6 +385,32 @@ details.extraPanel{border-radius:var(--r);border:1px solid var(--line);backgroun
 
 /* Общая очередь задач поста */
 .wardHourGroup + .wardHourGroup{margin-top:14px}.wardHourGroup h4{margin:8px 0}.wardHourGroup .rl{min-width:0;overflow-wrap:anywhere}.wardHourGroup .rl>b,.wardHourGroup .rl>small{display:block}.wardHourGroup .btn{flex-shrink:0}
+
+/* Laboratory references and comparison: not alarm/decision limits. */
+.fld small.labRef{display:block;color:var(--mut);margin:2px 0 1px}
+.labRef a{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:4px;padding:5px 7px;border-radius:8px;color:var(--acc);background:var(--acc2);width:fit-content;max-width:100%;text-decoration:none}
+.labRef a:hover span,.labRef a:focus-visible span{text-decoration:underline}
+.labRef a strong{font-size:14px;font-variant-numeric:tabular-nums}
+.labRef a span{font-size:11px;text-decoration:underline}
+.labRef>a+span{display:block;margin:2px 0 0 1px;font-size:11px}
+.fld[data-lab-flag] .fi{border:2px solid var(--bad);padding:0 9px;background:var(--badb)}
+.fld small.labFlag{font-weight:600}.fld[data-lab-flag] small.labFlag{color:var(--bad);font-weight:700}
+.labFlag[hidden]{display:none}
+.gasRow{margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:10px}
+.gasRow .row{align-items:center;margin-bottom:6px;gap:6px}
+.gasRow .row small{color:var(--mut)}
+.gasTokens{display:flex;flex-wrap:wrap;gap:4px}
+.gasToken{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:4px 6px;font-size:12px}
+.gasToken small{display:block;color:var(--mut);font-size:11px}
+.gasToken.gasOut,.gasDraft.gasOut .fi{border:2px solid var(--bad);background:var(--badb)}
+.gasToken .gasFlag,.gasDraft .gasFlag{color:var(--bad);font-weight:700}
+.gasHistory{margin-top:8px}
+.gasDraft .gasRefText{color:var(--acc);font-weight:600}
+.qrow small.labRef,.qrow small.labFlag{grid-column:1/-1;color:var(--mut);font-size:12px}
+.qrow small.labRef{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.qrow[data-lab-flag] .fi{border:2px solid var(--bad);background:var(--badb)}
+.qrow[data-lab-flag] small.labFlag{color:var(--bad);font-weight:700}
+.labRef .labMatch{display:block;color:var(--acc);font:inherit;font-size:12px;line-height:1.35;background:none;text-decoration:underline;text-align:left;padding:5px 0;white-space:normal}
 </style>
 </head>
 <body>
@@ -743,7 +769,7 @@ const C = (() => {
 
 
 /* Ядро: хранение, поля, отрисовка, маршрутизация */
-const APP_VER = '1.30-rc.8.4';
+const APP_VER = '1.30-rc.8.7';
 const LS = 'icuref1';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1101,14 +1127,17 @@ function crcl() { const p = P(); const w = C.cgWeight(p.weight, p.height, p.sex)
 
 /* ---------- элементы формы ---------- */
 const lab = k => (F[k] && F[k].l) || k;
+let labFieldId = 0;
 function num(k, o = {}) {
   const f = F[k] || {}; const v = get(k); const u = o.u ?? f.u ?? '';
-  let extra = '';
+  const ref = u === labUnit(k) ? labInterval(k) : null;
+  const refId = ref ? 'labref-' + (++labFieldId) : '';
+  let extra = ref ? labHint(k, ref, refId) : '';
   if (TRACK.has(k) && !(F[k] && F[k].p)) { const hs = hist(k).filter(x => !x.legacy); extra += `<small><a href="#quick" data-a="qGo" data-k2="${k}">Новый замер</a> · <a href="#dyn">История и исправление</a></small>`; if (hs.length > 1 || (hs.length === 1 && hs[0].t)) extra += `<small class="obsn">${hs.length > 1 ? `замеров: ${hs.length} · ` : ''}${hs[hs.length - 1].t ? 'последний ' + hs[hs.length - 1].t : ''}</small>`; }
   if (BPK.has(k)) extra += `<small>${vasoTag()}</small>`;
   if(TRACK.has(k)&&isN(v))extra+=ageMark(k);
   const au = !isN(v) ? auto(k) : null; if (au) extra += `<small class="auto">авто: ${au[1]}</small>`;
-  return `<label class="fld${o.w ? ' w' : ''}${au ? ' hasauto' : ''}"><span class="fl">${o.l || f.l || k}</span><span class="fi"><input type="text" inputmode="decimal" autocomplete="off" data-k="${k}" value="${isN(v) ? String(v).replace('.', ',') : ''}" placeholder="${au ? fmt(au[0], Math.abs(au[0]) < 10 ? 1 : 0) : o.ph || f.ph || ''}">${u ? `<em>${u}</em>` : ''}</span>${o.h ? `<small>${o.h}</small>` : ''}${extra}</label>`;
+  return `<label ${ref ? 'data-lab-field' : ''} class="fld${o.w ? ' w' : ''}${au ? ' hasauto' : ''}"><span class="fl">${o.l || f.l || k}</span><span class="fi"><input type="text" inputmode="decimal" autocomplete="off" data-k="${k}"${ref ? ` aria-label="${esc(o.l || f.l || k)}" aria-describedby="${refId} ${refId}-status"` : ''} value="${isN(v) ? String(v).replace('.', ',') : ''}" placeholder="${au ? fmt(au[0], Math.abs(au[0]) < 10 ? 1 : 0) : o.ph || f.ph || ''}">${u ? `<em>${u}</em>` : ''}</span>${o.h ? `<small>${o.h}</small>` : ''}${extra}</label>`;
 }
 function txt(k, o = {}) {
   const f = F[k] || {}; const v = get(k);
@@ -1316,6 +1345,7 @@ function refreshOut() {
   const sb = $('#sbar'); if (sb && m.sum) { let t = ''; try { t = m.sum(); } catch (e) { } sb.textContent = compactViews.has(view) ? (t ? t+' · ' : '')+'Результаты ↓' : t ? t + '  ↓' : ''; sb.hidden = !t && !compactViews.has(view); }
   panelCounts();
   updateAgeMarks();
+  updateLabFlags();
   hdr();
 }
 function go(v) { view = MI[v] ? v : 'home'; render(); }
@@ -1359,6 +1389,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.matches('input[inputmode="decimal"]') && !validNumber(el)) { refreshOut(); return; }
+  if (el.matches('input[data-of],input[data-q],input[data-measurement]')) updateLabFlags();
   if (el.dataset.row && el.dataset.t === 'n') { previewNumber(el); return; }
   if (el.dataset.k && el.inputMode === 'decimal' && !el.dataset.t) { previewNumber(el); return; }
   if (el.dataset && el.dataset.row && el.dataset.t !== 'c') { setRow(el); refreshOut(); return; }
@@ -1376,6 +1407,7 @@ document.addEventListener('change', e => {
       const current = n(k);
       el.value = current === null ? '' : String(current).replace('.', ',');
       if (current !== null) toast('Удалить отдельный замер можно в истории.');
+      refreshOut();
       return;
     }
     set(k,v);
@@ -1412,7 +1444,214 @@ function dlg(html, btns) {
 }
 function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(el._t); el._t = setTimeout(() => el.hidden = true, 2600); }
 
+// Adult examples, not decision limits. Local ranges are device preferences, never measurements.
+const REF_SOURCES = [
+ ['Wirral NHS · Clinical Biochemistry 2025','https://www.wuth.nhs.uk/media/33449/clinical-biochemistry-handbook-2025v24.pdf'],
+ ['Chester NHS · Arterial blood gas ranges','https://www.coch.nhs.uk/media/220306/pathology-handbook-2024.pdf#page=35'],
+ ['Gloucestershire NHS · Haematology','https://www.gloshospitals.nhs.uk/our-services/services-we-offer/pathology/haematology/haematology-reference-ranges/']
+];
+const REF_INTERVALS = {
+ cr_m:[59,104,'Креатинин · муж.','сыворотка',0],
+ cr_f:[45,84,'Креатинин · жен.','сыворотка',0],
+ urea:[2.5,7.8,'Мочевина','сыворотка',0],
+ alb:[35,50,'Альбумин','сыворотка',0],
+ lac:[0.5,2.2,'Лактат','цельная кровь',0],
+ bili:[5,21,'Билирубин общий','сыворотка',0],
+ k:[3.5,5.3,'Калий K⁺','сыворотка',0,'k'],
+ mg:[0.7,1,'Магний общий','сыворотка',0,'mg'],
+ cl:[95,108,'Хлорид Cl⁻','сыворотка',0,'cl'],
+ na:[133,146,'Натрий Na⁺','сыворотка',0],
+ phos:[0.8,1.5,'Фосфор (фосфат)','сыворотка',0,'ph'],
+ cai:[1.2,1.3,'Кальций ионизированный','артериальная кровь',1,'ca'],
+ ph:[7.35,7.45,'pH','артериальная кровь',1],
+ plt:[140,400,'Тромбоциты','цельная кровь',2],
+ wbc:[3.6,11,'Лейкоциты','цельная кровь',2],
+ aptt:[22,36,'АЧТВ','плазма',2],
+ fib:[1.5,4.5,'Фибриноген','плазма',2],
+ hb_m:[130,180,'Гемоглобин · муж.','цельная кровь',2],
+ hb_f:[115,165,'Гемоглобин · жен.','цельная кровь',2],
+ hct_m:[40,54,'Гематокрит · муж.','цельная кровь',2],
+ hct_f:[37,47,'Гематокрит · жен.','цельная кровь',2]
+};
+REF_SOURCES.push(
+  ['Gloucestershire NHS · Calcium','https://www.gloshospitals.nhs.uk/our-services/services-we-offer/pathology/tests-and-investigations/calcium/'],
+  ['Michigan Medicine · Blood gas','https://www.pathology.med.umich.edu/static/apps/handbook/Tables/BloodGasRefRange.html']
+);
+// These are comparison intervals, not medical decision or treatment thresholds.
+Object.assign(REF_INTERVALS,{
+  ca:[2.2,2.63,'Кальций общий','сыворотка / плазма, без коррекции',3],
+  cg_pt:[9,13,'Протромбиновое время','плазма',2,null,'с'],
+  crp:[null,5,'С-реактивный белок','сыворотка / плазма',0],
+  paco2:[35,45,'PaCO₂','артериальная кровь',4],
+  hco3:[22,26,'HCO₃⁻','газы крови',4],
+  vph:[7.32,7.42,'Венозный pH','венозная кровь',4],
+  vhco3:[22,26,'Венозный HCO₃⁻','венозная кровь',4],
+  vlac:[0.5,2.2,'Венозный лактат','венозная кровь',4]
+});
+const LAB_LOCAL={
+  pao2:['PaO₂','артериальная кровь · возраст и FiO₂'],
+  sao2:['SaO₂','артериальная кровь · FiO₂'],
+  scvo2:['ScvO₂ / SvO₂','уточните место забора'],
+  pvco2:['PvCO₂','центральная вена'],
+  pvo2:['PvO₂','венозная кровь · место забора'],
+  vpo2:['Венозный PvO₂','венозная кровь · место забора'],
+  be:['BE','газы крови · тип BE'],
+  vbe:['Венозный BE','венозная кровь · тип BE'],
+  pct:['Прокальцитонин','по методу лаборатории'],
+  inr:['МНО','плазма · не цель терапии'],
+  pti:['ПТИ','плазма · по методу лаборатории'],
+  glu:['Глюкоза','учтите пробу и приём пищи'],
+  ket:['β-гидроксибутират','кровь · условия забора'],
+  cys:['Цистатин C','учтите метод и возраст'],
+  ucr:['Креатинин мочи','моча · условия сбора'],
+  cl_ur:['Хлорид мочи','разовая проба мочи','ммоль/л'],
+  ck:['КФК','учтите пол и метод','Ед/л'],
+  hp_aptt:['АЧТВ контрольного забора','плазма · не цель терапии','с'],
+  pp_a5:['FIBTEM A5','по методике прибора','мм'],
+  pp_ct:['EXTEM CT','по методике прибора','с'],
+  pp_ly:['EXTEM ML','по методике прибора','%'],
+  pp_mcf:['EXTEM MCF','по методике прибора','мм']
+};
+for(const [key,[title,sample]] of Object.entries(LAB_LOCAL)) REF_INTERVALS[key]=[null,null,title,sample];
+const LAB_ALIAS={crBase:'cr',cr48:'cr',plt0:'plt',t4_nadir:'plt',an_ht0:'hct'};
+const LAB_CONFIRM=new Set(['ph','cai','lac','pao2','sao2','scvo2','pvo2','vpo2','glu','ket','ucr','be','vbe','cys']);
+const labUnit=k=>F[LAB_ALIAS[k]||k]?.u ?? LAB_LOCAL[k]?.[2] ?? REF_INTERVALS[k]?.[6] ?? '';
+function validLabBounds(r) {
+  const {lo,hi,strict,key}=r;
+  if((lo!==null&&!isN(lo))||(hi!==null&&!isN(hi))||(lo===null&&hi===null))return false;
+  if(r.legacy && !(lo>0 && hi>lo && !strict))return false;
+  if(lo!==null&&hi!==null&&lo>=hi)return false;
+  if(strict&&hi===null)return false;
+  if(!['be','vbe'].includes(key)&&(lo<0||(hi!==null&&hi<=0)))return false;
+  if(['ph','vph'].includes(key)&&[lo,hi].some(x=>x!==null&&!(x>0&&x<=14)))return false;
+  if(['sao2','scvo2','hct','pp_ly'].includes(key)&&Math.max(lo,hi)>100)return false;
+  return true;
+}
+function labInterval(k) {
+  if(k==='dx_dd'){
+    const limit=$('input[data-k="dx_ddLimit"]');
+    return {key:k,title:'D-димер',lo:null,hi:limit?parse(limit.value):n('dx_ddLimit'),mode:'Карта за сутки',sample:'единицы бланка'};
+  }
+  const key=LAB_ALIAS[k]||k;
+  const id = ['hb','hct','cr','ck'].includes(key) ? key+'_'+P().sex : key;
+  if (!Object.hasOwn(REF_INTERVALS,key==='ck'?key:id)) return null;
+  const [low,high,title,sample,source,legacy] = REF_INTERVALS[key==='ck'?key:id];
+  const storage = LS+':lab:v1:'+id;
+  const r={key,lo:low,hi:high,title:title+(key==='ck'?(P().sex==='m'?' · муж.':' · жен.'):''),
+    sample,source,storage,mode:source===undefined?'По бланку':'Пример',legacy,low,high,strict:key==='crp'};
+  if (legacy && (n(legacy+'_lo')!==null || n(legacy+'_hi')!==null)) {
+    r.lo=n(legacy+'_lo'); r.hi=n(legacy+'_hi'); r.mode='Карта за сутки';
+  } else if (isN(P().age) && P().age<18) return null;
+  else {
+    try {
+      const pair=JSON.parse(localStorage.getItem(storage));
+      if (pair!==null) {
+        if (!Array.isArray(pair)||!(pair.length===2||(pair.length===3&&pair[2]===true)))throw Error();
+        [r.lo,r.hi]=pair; r.strict=pair.length===3;
+        if(!validLabBounds(r))throw Error();
+        r.mode='Лаборатория';
+      }
+    } catch { r.lo=r.hi=null; r.mode='Настройки недоступны'; }
+  }
+  return r;
+}
+function labRangeText({lo,hi,strict}) {
+  if(hi===null)return '≥ '+fmt(lo,4);
+  const end=(strict?'&lt; ':'')+fmt(hi,4);
+  return lo===null?(strict?'':'≤ ')+end:fmt(lo,4)+(lo<0||hi<0?' … ':'–')+end;
+}
+function labHint(k,r,id,readonly=false) {
+  const valid=validLabBounds(r);
+  const label=valid?labRangeText(r):r.mode==='По бланку'?'Указать референс':'Проверьте границы';
+  const text='<strong>'+label+'</strong> '+labUnit(k);
+  let link=readonly?text:'<a href="#lab" data-a="labEdit" data-lab="'+k+'" aria-label="Изменить референс: '+r.title+'">'+text+(valid?' <span>Изменить</span>':'')+'</a>';
+  if(k==='dx_dd')link=valid?'ВГН: '+label:'Укажите ВГН в соседнем поле';
+  const ask=valid&&!readonly&&LAB_CONFIRM.has(k)&&r.mode!=='Карта за сутки'&&P().age>=18;
+  return '<small class="labRef" id="'+id+'">'+link+'<span>'+r.mode+' · '+r.sample+(r.mode==='Карта за сутки'?'':' · 18+')+'</span>'+
+    (ask?'<button type="button" class="labMatch" data-a="labMatch" aria-pressed="false">Применить к этой пробе</button>':'')+
+    '</small><small class="labFlag" id="'+id+'-status" role="status" hidden></small>';
+}
+A.labMatch=b=>{
+  const active=b.getAttribute('aria-pressed')!=='true';
+  b.setAttribute('aria-pressed',String(active)); b.textContent=active?'Сравнение включено · отменить':'Применить к этой пробе';
+  updateLabFlags();
+};
+function updateLabFlags(refresh=false) {
+  document.querySelectorAll('input[data-q],input[data-of],input[data-measurement]').forEach(input=>{
+    const field=input.closest('.qrow,.fld');
+    if(!field||field.hasAttribute('data-lab-field'))return;
+    const k=input.dataset.q||input.dataset.of||input.dataset.measurement, r=labInterval(k);
+    if(!r)return;
+    const id='labref-'+(++labFieldId);
+    field.dataset.labField='';
+    input.setAttribute('aria-describedby',id+' '+id+'-status');
+    field.insertAdjacentHTML('beforeend',labHint(k,r,id,!!input.dataset.measurement));
+  });
+  document.querySelectorAll('[data-lab-field]').forEach(field => {
+    const input=$('input[data-k],input[data-q],input[data-of],input[data-measurement]',field);
+    if(!input||!$('.labFlag',field))return;
+    const k=input.dataset.k||input.dataset.q||input.dataset.of||input.dataset.measurement;
+    const ref=labInterval(k), value=parse(input.value);
+    const hint=$('.labRef',field);
+    if(refresh&&!ref&&hint){
+      $('.labFlag',field).remove(); hint.remove();
+      delete field.dataset.labFlag; delete field.dataset.labField;
+      input.removeAttribute('aria-describedby'); return;
+    }
+    if((refresh||k==='dx_dd')&&ref&&hint){
+      $('.labFlag',field).remove();
+      hint.outerHTML=labHint(k,ref,hint.id,!!input.dataset.measurement);
+    }
+    const status=$('.labFlag',field);
+    const adult=isN(P().age)&&P().age>=18;
+    const matchingContext=ref?.mode==='Карта за сутки'||(adult&&(!LAB_CONFIRM.has(k)||!!$('.labMatch[aria-pressed=true]',field)));
+    const valid=ref&&validLabBounds(ref)&&isN(value)&&(value>0||['be','vbe'].includes(k)||(value===0&&['crp','pct','ket','pp_ly','dx_dd','plt','wbc','vlac','lac'].includes(ref.key)));
+    const direction=!valid||!matchingContext?'':ref.lo!==null&&value<ref.lo?'low':
+      ref.hi!==null&&(value>ref.hi||(ref.strict&&value===ref.hi))?'high':'';
+    if(direction)field.dataset.labFlag=direction;
+    else delete field.dataset.labFlag;
+    const message=direction==='low'?'↓ Ниже референса':direction==='high'?'↑ Выше референса':
+      valid&&!matchingContext?adult?['ph','cai','lac'].includes(k)?'Без оценки: уточните тип пробы':'Без оценки: сверьте условия пробы':'Без оценки: нужен возраст 18+':'';
+    if(status.textContent!==message)status.textContent=message;
+    status.hidden=!message;
+  });
+}
+A.labEdit=b=>{
+  const k=b.dataset.lab,r=labInterval(k);
+  if(!r||k==='dx_dd')return;
+  const source=REF_SOURCES[r.source],day=r.mode==='Карта за сутки';
+  const field=(id,label,v)=>'<label class="fld"><span class="fl">'+r.title+' · '+label+' граница</span><span class="fi"><input id="'+id+'" type="text" inputmode="'+(['be','vbe'].includes(k)?'text':'decimal')+'" value="'+(isN(v)?String(v).replace('.',','):'')+'"></span></label>';
+  function write(pair) {
+    if(day) {
+      set(r.legacy+'_lo',pair?.[0]??null); set(r.legacy+'_hi',pair?.[1]??null);
+    } else {
+      try { if(pair)localStorage.setItem(r.storage,JSON.stringify(pair)); else localStorage.removeItem(r.storage); }
+      catch { $('#refError').textContent='Не удалось сохранить настройки.'; return false; }
+    }
+    // Never re-render the entry form here: it owns unsaved measurements.
+    const entry=b.closest('.qrow')||document.querySelector('[data-of]');
+    updateLabFlags(true);
+    if(!entry)refreshOut();
+    return true;
+  }
+  const example=source?'Пример 18+: '+labRangeText({lo:r.low,hi:r.high,strict:k==='crp'})+' · <a target="_blank" rel="noopener noreferrer" href="'+source[1]+'">'+source[0]+'</a>. ':'';
+  dlg('<b>'+r.title+' · '+r.sample+' '+labUnit(k)+'</b>'+
+    '<p>'+(day?'Сохранено в карте за эти сутки. Сброс вернёт настройки устройства.':'Для взрослых во всех картах на этом устройстве, кроме суток с собственными границами.')+'</p>'+
+    field('refLo','нижняя',r.lo)+field('refHi','верхняя',r.hi)+
+    (r.legacy?'':'<p>Для одностороннего интервала оставьте другую границу пустой.</p><label><input type="checkbox" id="refStrict" '+(r.strict?'checked':'')+'> Верхняя граница не включена (&lt;)</label>')+
+    '<p><small>'+example+'Сверьте метод и пробу с бланком. Не цель лечения. Настройки устройства не меняют пороги расчётов.</small></p><div role="alert" id="refError"></div>',
+    [{t:'Отмена'},{t:'Сбросить',validate:()=>write(null)},{t:'Сохранить',validate:()=>{
+      const values=['#refLo','#refHi'].map(id=>$(id).value.trim().replace(',','.'));
+      const [lo,hi]=values.map(v=>v===''?null:Number(v)),strict=!!$('#refStrict')?.checked;
+      if(!values.every(v=>v===''||/^-?\d+(\.\d{1,4})?$/.test(v))||!validLabBounds({...r,lo,hi,strict})){
+        $('#refError').textContent=(r.legacy?'Нужны две положительные границы. ':'Укажите корректные границы. ')+'Нижняя меньше верхней. До 4 знаков после запятой.';return false;
+      }
+      return write(strict?[lo,hi,true]:[lo,hi]);
+    }}]);
+};
+
 /* Главная, пациент, почки */
+let offlineText = '';
 const ICON = {
   'Пациент': '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0"/>',
   'Шкалы': '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
@@ -1432,6 +1671,7 @@ reg({
     let h = '';
     h += `<div class="hsrch"><input type="search" id="hs" placeholder="Показатель, шкала, раздел" autocomplete="off" aria-label="Поиск по приложению"><a class="btn" href="#quick">+ Замер</a></div>
       <div id="hres">${findStart()}</div>`;
+    h += `<p class="mini hlink" id="offlineStatus" role="status">${offlineText}</p>`;
     h += workspaceActions()+deskVitals();
     if(!realCards)h += backupBanner();
     if (p.day !== today()) h += `<div class="call info bb">Вы смотрите сутки <b>${dRu(p.day)}</b> — данные вносятся в них. <button type="button" class="btn sm" data-a="dayToday">К сегодняшним</button></div>`;
@@ -2472,8 +2712,7 @@ reg({
   sum() { const k = n('k'); return k > 0 ? `K⁺ ${fmt(k, 2)}` : ''; },
   view() {
     const form = get('k_prepareForm');
-    return sec('Измерение и референс',grid(num('k'),num('mg'),num('ph'),
-      num('k_lo',{l:'Нижняя граница лаборатории',u:'ммоль/л'}),num('k_hi',{l:'Верхняя граница лаборатории',u:'ммоль/л'}))) +
+    return sec('Измерения и референсы · нажмите диапазон',grid(num('k'),num('mg'),num('ph'))) +
       sec('Контекст гиперкалиемии',tog('k_ecg','Подтверждены характерные изменения ЭКГ') +
         tog('k_ckd','Подтверждена ХБП') + tog('k_aki','Подтверждено ОПП')) +
       extraPanel('potassiumDose','Пересчёт уже назначенного KCl','Форма, доза, объём и длительность',sel('k_prepareForm',[['','Выберите форму'],['bufus','Калия хлорид буфус 40 мг/мл'],['label','Другая форма · по маркировке']],
@@ -2484,7 +2723,7 @@ reg({
   },
   out() {
     const k = n('k');
-    let h = labElectrolyteResult('k','Измеренный калий',n('k_lo'),n('k_hi'));
+    let h = labElectrolyteResult('k','Измеренный калий');
     if (k >= 6.5 || on('k_ecg')) h += call('Выраженная гиперкалиемия или характерные изменения ЭКГ требуют немедленной клинической оценки и мониторинга. Проверьте ЭКГ, функцию почек и возможный гемолиз пробы. При ЭКГ-изменениях оценка и лечение идут параллельно с подтверждением.', 'bad') +
       src(bloodSource(K_UKKA_SOURCE));
     if (on('k_ckd')) {
@@ -2577,19 +2816,19 @@ function electrolyteReference(value, lower, upper) {
   if (!(value > 0) || !(lower > 0) || !(upper > lower)) return null;
   return value < lower ? 'Ниже референса' : value > upper ? 'Выше референса' : 'В пределах референса';
 }
-function labElectrolyteResult(key, label, lo, hi) {
+function labElectrolyteResult(key, label) {
+  const r=labInterval(key), lo=r?.lo, hi=r?.hi;
   const value = n(key), status = electrolyteReference(value, lo, hi);
   return (value > 0 ? res(label, fmt(value, 3), 'ммоль/л', observationSource(key)) : '') +
-    (status ? res('Сравнение с диапазоном лаборатории', status, '', `${fmt(lo, 3)}–${fmt(hi, 3)} ммоль/л`) :
-      call('Для сравнения укажите результат и обе границы референса лаборатории.'));
+    (status ? res(r.title+' · '+r.mode, status, '', `${fmt(lo, 3)}–${fmt(hi, 3)} ммоль/л`) :
+      call('Для сравнения нужны результат и корректный референс. Встроенные интервалы только для взрослых.'));
 }
 
 reg({
   id:'cl', g:'Электролиты и КОС', t:'Хлор', s:'лабораторный референс, хлор мочи и хлоридная нагрузка',
   sum() { const v = n('cl'); return v > 0 ? `Cl⁻ ${fmt(v, 2)}` : ''; },
   view() {
-    return sec('Измерение и референс', grid(num('cl'), num('na'), num('hco3'), num('ph'),
-      num('cl_lo',{l:'Нижняя граница лаборатории',u:'ммоль/л'}), num('cl_hi',{l:'Верхняя граница лаборатории',u:'ммоль/л'}))) +
+    return sec('Измерения и референсы · нажмите диапазон', grid(num('cl'), num('na'), num('hco3'), num('ph'))) +
       sec('Хлорид мочи', tog('cl_alk','Метаболический алкалоз подтверждён') +
         grid(num('cl_ur',{l:'Cl⁻ в разовой пробе мочи',u:'ммоль/л'}))) +
       extraPanel('chlorideVolume','Хлорид в указанном объёме раствора','Объём и концентрация по маркировке', grid(num('cl_vol',{l:'Объём раствора',u:'мл'}),
@@ -2597,7 +2836,7 @@ reg({
   },
   out() {
     const cl = n('cl'), na = n('na'), urine = n('cl_ur'), vol = n('cl_vol'), conc = n('cl_conc');
-    let h = labElectrolyteResult('cl','Измеренный хлорид',n('cl_lo'),n('cl_hi'));
+    let h = labElectrolyteResult('cl','Измеренный хлорид');
     if (na > 0 && cl > 0) h += res('Na⁺ − Cl⁻',fmt(na - cl, 2),'ммоль/л','Для сопоставимых проб') +
       calcDetails('Разница Na⁺ − Cl⁻', [
         `${fmt(na, 2)} − ${fmt(cl, 2)} = ${fmt(na - cl, 2)} ммоль/л.`,
@@ -2635,9 +2874,7 @@ reg({
   id:'ca', g:'Электролиты и КОС', t:'Кальций', s:'ионизированный кальций и пересчёт назначения',
   sum() { const v = n('cai'); return v > 0 ? `Ca²⁺ ${fmt(v, 2)}` : ''; },
   view() {
-    return sec('Измерение и референс',grid(num('cai'),num('ca'),num('alb'),num('mg'),
-      num('ca_lo',{l:'Нижняя граница для ионизированного Ca',u:'ммоль/л'}),
-      num('ca_hi',{l:'Верхняя граница для ионизированного Ca',u:'ммоль/л'}))) +
+    return sec('Измерения и референсы · нажмите диапазон',grid(num('cai'),num('ca'),num('alb'),num('mg'))) +
       sec('Клинический контекст',tog('ca_shock','Подтверждён геморрагический шок') +
         tog('ca_mt','Кровотечение или массивная трансфузия') +
         tog('ca_sym','Есть симптомы, совместимые с гипокальциемией') +
@@ -2650,7 +2887,7 @@ reg({
   },
   out() {
     const ci = n('cai'), ca = n('ca'), alb = n('alb'), form = get('ca_form'), dose = n('ca_order');
-    let h = labElectrolyteResult('cai','Измеренный ионизированный кальций',n('ca_lo'),n('ca_hi'));
+    let h = labElectrolyteResult('cai','Измеренный ионизированный кальций');
     if (ca > 0) h += res('Измеренный общий кальций',fmt(ca, 3),'ммоль/л',observationSource('ca'));
     if (ca > 0 && alb > 0) {
       const cc = C.caCorr(ca,alb);
@@ -2696,8 +2933,7 @@ reg({
   id:'mg', g:'Электролиты и КОС', t:'Магний', s:'лабораторный референс и пересчёт назначенной дозы',
   sum() { const v = n('mg'); return v > 0 ? `Mg²⁺ ${fmt(v, 2)}` : ''; },
   view() {
-    return sec('Измерение и референс', grid(num('mg'),num('mg_lo',{l:'Нижняя граница лаборатории',u:'ммоль/л'}),
-      num('mg_hi',{l:'Верхняя граница лаборатории',u:'ммоль/л'}))) +
+    return sec('Измерения и референсы · нажмите диапазон', grid(num('mg'))) +
       extraPanel('magnesiumDose','Пересчёт по маркировке','Назначенная доза в граммах или ммоль', grid(num('mg_g',{l:'Назначено MgSO₄·7H₂O',u:'г'}),
         num('mg_mmol',{l:'Назначено Mg²⁺',u:'ммоль'})) +
         '<p class="mini">Заполните одно поле для назначенной дозы. Расчёт объёма для раствора MgSO₄·7H₂O 250 мг/мл.</p>', ['mg_g','mg_mmol']) +
@@ -2705,7 +2941,7 @@ reg({
   },
   out() {
     const grams = n('mg_g'), mmol = n('mg_mmol'), r = magnesiumConversion(grams, mmol);
-    let h = labElectrolyteResult('mg','Измеренный магний',n('mg_lo'),n('mg_hi'));
+    let h = labElectrolyteResult('mg','Измеренный магний');
     if (r) h += res('Магний в назначенной дозе',fmt(r.mmol, 3),'ммоль Mg²⁺') +
       res('Объём раствора 250 мг/мл',fmt(r.volume, 3),'мл','MgSO₄·7H₂O') +
       calcDetails('Пересчёт сульфата магния', [
@@ -2744,20 +2980,190 @@ function bicarbonateOut() {
   return sec('Пересчёт гидрокарбоната и клинический контекст',h + '<p class="mini">Для назначения проверьте причину ацидемии и возможность мониторинга КОС, натрия, калия, ионизированного кальция и объёмной нагрузки.</p>');
 }
 
+// A blood-gas report is one typed, timed sample. Never copy it to the shared
+// latest-per-analyte fields: those also feed other bedside calculations.
+const GAS_FIELDS = {
+  ph:['pH',''], pc:['pCO₂','мм рт. ст.'], po:['pO₂','мм рт. ст.'],
+  hco3:['HCO₃⁻','ммоль/л'], be:['BE','ммоль/л'], na:['Na⁺','ммоль/л'],
+  k:['K⁺','ммоль/л'], cl:['Cl⁻','ммоль/л'], lac:['Лактат','ммоль/л'],
+  cai:['Ca²⁺ ион.','ммоль/л'], alb:['Альбумин (из биохимии, для коррекции АР)','г/л']
+};
+const GAS_LEGACY = ['ph','paco2','pao2','hco3','be','na','k','cl','lac','cai','alb'];
+const GAS_NAMES = {art:'Артериальная',ven:'Венозная'};
+const gasTimeOK = t => typeof t === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(t);
+function gasRows(day = D()) {
+  return (Array.isArray(day.bloodGas) ? day.bloodGas : []).filter(s =>
+    s && ['art','ven'].includes(s.kind) && typeof s.id === 'string' && gasTimeOK(s.t) &&
+    s.v && typeof s.v === 'object' && !Array.isArray(s.v))
+    .slice().sort((a,b) => b.t.localeCompare(a.t));
+}
+function arterialForCalculation() {
+  const rows = gasRows().filter(s=>s.kind==='art');
+  return rows.find(s=>s.id===D().arterialGasId) || (rows.length===1 ? rows[0] : null);
+}
+function gasLabel(k, kind) {
+  return k==='pc' ? kind==='art'?'PaCO₂':'PvCO₂' : k==='po' ? kind==='art'?'PaO₂':'PvO₂' : GAS_FIELDS[k][0];
+}
+const GAS_REF_SOURCE='https://www.pathology.med.umich.edu/static/apps/handbook/Tables/BloodGasRefRange.html';
+const GAS_REFS={
+  ph:{art:[7.35,7.45],ven:[7.32,7.42]},pc:{art:[35,45],ven:[41,51]},
+  hco3:{art:[22,26],ven:[22,26]},na:{art:[132,146],ven:[132,146]},
+  k:{art:[3.5,5],ven:[3.5,5]},cl:{art:[98,108],ven:[98,108]},
+  lac:{art:[0.5,2.2],ven:[0.5,2.2]},cai:{art:[1.12,1.30],ven:[1.12,1.30]}
+};
+const gasRefKey=(k,kind)=>LS+':gas-ref:v1:'+kind+':'+k;
+function gasPairOK(k,pair) {
+  return Array.isArray(pair) && pair.length===2 && pair.every(isN) &&
+    pair[1]>pair[0] && (k==='be'||pair[0]>=0) && (k!=='ph'||(pair[0]>0&&pair[1]<=14));
+}
+function gasRef(k,kind) {
+  try {
+    const pair = JSON.parse(localStorage.getItem(gasRefKey(k,kind)));
+    if (gasPairOK(k,pair)) return {lo:pair[0],hi:pair[1],mode:'Лаборатория'};
+  } catch {}
+  if (!isN(P().age) || P().age<18) return null;
+  const pair=GAS_REFS[k]?.[kind];
+  return pair ? {lo:pair[0],hi:pair[1],mode:'Пример 18+'} : null;
+}
+A.gasReference=b=>{
+  const k=b.dataset.key, kind=b.dataset.kind;
+  if (!Object.hasOwn(GAS_FIELDS,k)||!Object.hasOwn(GAS_NAMES,kind)) return;
+  const r=gasRef(k,kind), key=gasRefKey(k,kind);
+  const fld=(id,text,v)=>`<label class="fld"><span class="fl">${text}</span><span class="fi"><input id="${id}" type="text" inputmode="decimal" value="${isN(v)?String(v).replace('.',','):''}"></span></label>`;
+  function write(pair) {
+    try { if(pair)localStorage.setItem(key,JSON.stringify(pair));else localStorage.removeItem(key); }
+    catch { $('#gas-ref-error').textContent='Не удалось сохранить референс.';return false; }
+    render(true);return true;
+  }
+  dlg(`<b>Референс ${gasLabel(k,kind)} · ${GAS_NAMES[kind].toLowerCase()} проба</b>
+    <p class="mini">${GAS_FIELDS[k][1]} · Сверьте диапазон с бланком. Настройка на этом устройстве, только для указанного типа пробы. Не цель лечения.</p>
+    ${fld('gas-ref-lo','Нижняя граница',r?.lo)}${fld('gas-ref-hi','Верхняя граница',r?.hi)}
+    <p class="mini">${GAS_REFS[k]?`<a href="${GAS_REF_SOURCE}" target="_blank" rel="noopener noreferrer">Источник примера: Michigan Medicine</a>`:'Встроенного диапазона нет: при необходимости задайте обе границы по бланку.'}</p>
+    <p id="gas-ref-error" class="mini" role="alert"></p>`,
+    [{t:'Отмена'},{t:'Сбросить',validate:()=>write(null)},{t:'Сохранить',validate:()=>{
+      const pair=['#gas-ref-lo','#gas-ref-hi'].map(sel=>parse($(sel).value));
+      if(!gasPairOK(k,pair)){ $('#gas-ref-error').textContent='Введите две допустимые границы: нижняя должна быть меньше верхней.'; return false; }
+      return write(pair);
+    }}]);
+};
+function gasValueOK(k,v) { return isN(v) && (k==='be' || (v>0 && (k!=='ph'||v<=14))); }
+function gasFlag(k,v,r) {
+  if (!r || !gasValueOK(k,v)) return '';
+  return v<r.lo ? '↓ Ниже референса' : v>r.hi ? '↑ Выше референса' : '';
+}
+function gasTokens(s) {
+  return Object.keys(GAS_FIELDS).filter(k=>gasValueOK(k,s.v[k])).map(k=>{
+    const v=s.v[k], r=gasRef(k,s.kind), flag=gasFlag(k,v,r);
+    return `<span class="gasToken ${flag?'gasOut':''}">${gasLabel(k,s.kind)} <b>${fmt(v,4)}</b> ${GAS_FIELDS[k][1]}<small><a href="#abg" data-a="gasReference" data-kind="${s.kind}" data-key="${k}" aria-label="Изменить референс ${gasLabel(k,s.kind)}">${r?`Реф. ${fmt(r.lo,4)}–${fmt(r.hi,4)}`:'Задать референс'}</a></small>${flag?`<small class="gasFlag">${flag}</small>`:''}</span>`;
+  }).join('');
+}
+function gasPanels() {
+  const rows = gasRows(), selected=arterialForCalculation();
+  return Object.keys(GAS_NAMES).map(kind=>{
+    const samples=rows.filter(s=>s.kind===kind);
+    const latest=samples[0];
+    const row=(s)=>`<article class="gasRow"><div class="row"><b>${esc(s.t)}</b>
+      ${kind==='art' ? (selected?.id===s.id?'<small>Выбрана для расчёта</small>':`<button class="btn sm" data-a="gasSelect" data-id="${esc(s.id)}">Выбрать для расчёта</button>`):''}
+      <button class="btn sm" data-a="gasEdit" data-kind="${kind}" data-id="${esc(s.id)}">Исправить</button>
+    </div><div class="gasTokens">${gasTokens(s)}</div></article>`;
+    return sec(GAS_NAMES[kind]+' проба',
+      `<button class="btn pri" data-a="gasEdit" data-kind="${kind}">+ Добавить ${kind==='art'?'артериальную':'венозную'}</button>` +
+      (kind==='ven'?'<p class="mini">Для записи и истории. В артериальные расчёты не подставляется.</p>':'<p class="mini">Расчёт КОС использует только выбранную артериальную пробу.</p>')+
+      (latest?row(latest):'<p class="mini">Нет проб за выбранные сутки.</p>')+
+      (samples.length>1?`<details class="gasHistory"><summary>Предыдущие пробы (${samples.length-1})</summary>${samples.slice(1).map(row).join('')}</details>`:''));
+  }).join('');
+}
+function gasLegacy() {
+  const values=GAS_LEGACY.filter(k=>isN(n(k)));
+  return values.length ? det('Прежние значения · тип пробы не указан',
+    '<p class="mini">Сохранены как были. Могут относиться к разным замерам. Не перенесены в новые пробы и не используются в расчёте ниже.</p>'+
+    `<div class="gasTokens">${values.map(k=>`<span class="gasToken">${k==='paco2'?'pCO₂':k==='pao2'?'pO₂':lab(k)} <b>${fmt(n(k),4)}</b> ${F[k]?.u||''}</span>`).join('')}</div>
+      <p class="mini"><a href="#dyn">История прежних замеров</a></p>`) : '';
+}
+A.gasSelect = async b => {
+  const patient=P().id, day=P().day, id=b.dataset.id;
+  const ok=await commitState(()=>{
+    if (S.cur!==patient || P().day!==day || !gasRows().some(s=>s.id===id && s.kind==='art')) return null;
+    const p=P(), current=D();
+    return {...S,pts:{...S.pts,[patient]:{...p,days:{...p.days,[day]:{...current,arterialGasId:id}}}}};
+  });
+  if(!ok)return;
+  render(true);
+  $('#out')?.scrollIntoView({block:'start'});
+};
+A.gasEdit = b => {
+  const kind=b.dataset.kind;
+  if (!Object.hasOwn(GAS_NAMES,kind)) return;
+  const patient=P().id, day=P().day, previous=gasRows().find(s=>s.kind===kind && s.id===b.dataset.id);
+  if (b.dataset.id && !previous) return;
+  let saving=false;
+  const sampleField=k=>{
+    const r=gasRef(k,kind), v=previous?.v[k], flag=gasFlag(k,v,r);
+    return `<label class="fld gasDraft${flag?' gasOut':''}" ${k==='alb'?'style="grid-column:1/-1"':''}>
+      <span class="fl">${gasLabel(k,kind)}</span><span class="fi"><input type="text" inputmode="decimal" id="gas-${k}" value="${isN(v)?String(v).replace('.',','):''}" aria-label="${gasLabel(k,kind)}" aria-describedby="gas-msg-${k}">${GAS_FIELDS[k][1]?`<em>${GAS_FIELDS[k][1]}</em>`:''}</span>
+      ${r?`<small class="gasRefText">Реф. ${fmt(r.lo,4)}–${fmt(r.hi,4)} · ${r.mode}</small>`:''}
+      <small id="gas-msg-${k}" class="gasFlag" role="status"${flag?'':' hidden'}>${flag}</small></label>`;
+  };
+  dlg(`<b>${previous?'Исправить':'Добавить'} пробу · ${GAS_NAMES[kind].toLowerCase()}</b>
+    <p class="mini">${dRu(day)} · укажите время забора по бланку. Пустые поля не сохраняются.${kind==='ven'?' Интервалы приведены для венозной пробы; сверьте их с бланком лаборатории.':''}</p>
+    <label class="fld"><span class="fl">Время забора</span><span class="fi"><input id="gas-time" type="time" value="${previous?esc(previous.t):''}"></span></label>
+    ${grid(...Object.keys(GAS_FIELDS).filter(k=>kind==='art'||k!=='alb').map(sampleField))}
+    <p class="mini" id="gas-error" role="alert"></p>`,
+    [{t:'Отмена',validate:()=>!saving},{t:'Сохранить пробу',validate:()=>{
+      if(saving)return false;
+      const error=$('#gas-error'), time=$('#gas-time').value, v={};
+      if(!gasTimeOK(time)){error.textContent='Укажите время забора.';return false;}
+      for(const k of Object.keys(GAS_FIELDS)) {
+        const input=$('#gas-'+k);
+        if (!input || !input.value.trim()) continue;
+        const n=parse(input.value);
+        if(!gasValueOK(k,n)){error.textContent='Проверьте поле «'+gasLabel(k,kind)+'».';input.focus();return false;}
+        v[k]=n;
+      }
+      if (!Object.keys(v).some(k=>k!=='alb')) {error.textContent='Введите хотя бы один показатель пробы.';return false;}
+      if(P().id!==patient || P().day!==day){error.textContent='Карта или сутки изменились. Откройте форму ещё раз.';return false;}
+      const record={id:previous?.id??uid(),kind,t:time,v};
+      saving=true;
+      commitState(()=>{
+        if(S.cur!==patient || P().day!==day) return null;
+        const current=D(), old=Array.isArray(current.bloodGas)?current.bloodGas:[];
+        if(previous && !old.includes(previous)) return null;
+        const bloodGas=previous?old.map(s=>s===previous?record:s):[...old,record];
+        const arterialGasId=kind==='art'&&!old.some(s=>s?.kind==='art') ? record.id : current.arterialGasId;
+        const pts={...S.pts,[patient]:{...P(),days:{...P().days,[day]:{...current,bloodGas,arterialGasId}}}};
+        return {...S,pts};
+      }).then(ok=>{
+        if(!ok){saving=false;error.textContent='Не удалось сохранить пробу. Введённые поля оставлены на экране.';return;}
+        $('#dlg').hidden=true;render(true);toast('Проба сохранена');
+      });
+      return false;
+    }}]);
+  for(const k of Object.keys(GAS_FIELDS)){
+    const input=$('#gas-'+k);
+    if (!input) continue;
+    const r=gasRef(k,kind);
+    input.addEventListener('input',()=>{
+      const msg=gasFlag(k,parse(input.value),r), status=$('#gas-msg-'+k);
+      input.closest('.gasDraft').classList.toggle('gasOut',!!msg);
+      status.textContent=msg;status.hidden=!msg;
+    });
+  }
+};
+
 reg({
   id: 'abg', g: 'Электролиты и КОС', t: 'КОС и сода', s: 'анионная разница, гидрокарбонат',
-  sum() { const v = n('ph'); return isN(v) ? `pH ${fmt(v, 2)}` + (isN(n('be')) ? ` · BE ${sgn(n('be'), 1)}` : '') : ''; },
+  sum() { const s=arterialForCalculation(); return isN(s?.v.ph) ? `Артер. pH ${fmt(s.v.ph, 2)}` : ''; },
   view() {
-    return sec('Газы крови и электролиты', grid(num('ph'), num('paco2'), num('hco3'), num('be'), num('na'), num('k'), num('cl'), num('alb'), num('lac')) +
-      tog('s_lact','Рассматривается ДКА или лактатацидоз')) +
+    return gasPanels() + gasLegacy() + sec('Клинический контекст', tog('s_lact','Рассматривается ДКА или лактатацидоз')) +
       extraPanel('bicarbonateDose','Пересчёт уже назначенного NaHCO₃','Раствор и назначенная доза',sel('s_orderForm',[['','Выберите форму'],['4','40 мг/мл (4%)'],['label','Другая форма · по маркировке']],
         {l:'Раствор',w:1}) + grid(num('s_order',{l:'Назначено NaHCO₃',u:'ммоль'}),
           ...(get('s_orderForm') === 'label' ? [num('s_perMl',{l:'HCO₃⁻ по маркировке',u:'ммоль/мл'})] : [])) +
         tog('s_verified','Доза и форма сверены с назначением и маркировкой'),['s_orderForm','s_order','s_verified']) + '<div id="out"></div>';
   },
   out() {
-    const ph = n('ph'), pc = n('paco2'), hc = n('hco3');
-    if (!isN(ph)) return need(['ph', 'paco2', 'hco3']) + bicarbonateOut();
+    const sample=arterialForCalculation(), sampleN=k=>gasValueOK(k,sample?.v[k])?sample.v[k]:null;
+    const ph=sampleN('ph'),pc=sampleN('pc'),hc=sampleN('hco3');
+    if (!isN(ph)) return call('Для расчёта КОС нужна выбранная артериальная проба с pH. Венозные и прежние нетипированные значения не подставляются.') + bicarbonateOut();
     let dx = [], h = '';
     if (ph < 7.35) { if (hc > 0 && hc < 22) dx.push('метаболический ацидоз'); if (isN(pc) && pc > 45) dx.push('респираторный ацидоз'); }
     else if (ph > 7.45) { if (isN(hc) && hc > 26) dx.push('метаболический алкалоз'); if (isN(pc) && pc < 35) dx.push('респираторный алкалоз'); }
@@ -2765,23 +3171,23 @@ reg({
     let r = '', formulas = '';
     if (hc > 0 && hc < 22) { const e = 1.5 * hc + 8; formulas += calcDetails('Компенсация по Уинтерсу', [`Ожидаемый PaCO₂ = 1,5 × ${fmt(hc, 2)} + 8 = ${fmt(e, 2)} мм рт. ст.`, `Интервал ±2: ${fmt(e - 2, 2)}–${fmt(e + 2, 2)} мм рт. ст.`, isN(pc) ? `Измеренный PaCO₂: ${fmt(pc, 2)} мм рт. ст.` : 'Для сравнения введите PaCO₂.'], ABG_SOURCE); r += res('Ожидаемый PaCO₂ (Уинтерс)', fmt(e - 2) + '–' + fmt(e + 2), 'мм рт. ст.', isN(pc) ? (pc > e + 2 ? 'фактический выше — сопутствующий респираторный ацидоз' : pc < e - 2 ? 'фактический ниже — сопутствующий респираторный алкалоз' : 'компенсация адекватна') : '', isN(pc) && (pc > e + 2 || pc < e - 2) ? 'warn' : ''); }
     if (isN(hc) && hc > 26) { const e = 0.7 * hc + 21; formulas += calcDetails('Ожидаемый PaCO₂ при алкалозе', [`Оценка = 0,7 × ${fmt(hc, 2)} + 21 = ${fmt(e, 2)} мм рт. ст.`, `Интервал ±2: ${fmt(e - 2, 2)}–${fmt(e + 2, 2)} мм рт. ст.`]); r += res('Ожидаемый PaCO₂ при алкалозе', fmt(e - 2) + '–' + fmt(e + 2), 'мм рт. ст.'); }
-    const ag = C.ag(n('na'), n('cl'), hc), agc = C.agCorr(ag, n('alb'));
+    const ag = C.ag(sampleN('na'), sampleN('cl'), hc), agc = C.agCorr(ag, sampleN('alb'));
     if (isN(ag)) {
       r += res('Анионная разница', fmt(ag), 'ммоль/л', 'Na − (Cl + HCO₃); норма 8–12');
-      if (isN(n('alb'))) r += res('АР с поправкой на альбумин', fmt(agc, 1), 'ммоль/л', '+0,25 × (40 − альбумин г/л)', agc > 12 ? 'warn' : 'ok');
+      if (isN(sampleN('alb'))) r += res('АР с поправкой на альбумин', fmt(agc, 1), 'ммоль/л', '+0,25 × (40 − альбумин г/л)', agc > 12 ? 'warn' : 'ok');
       if (agc > 12 && hc < 24) { const dr = (agc - 12) / (24 - hc); r += res('Дельта-отношение', fmt(dr, 2), '', dr < 0.4 ? 'гиперхлоремический ацидоз' : dr < 1 ? 'смешанный: с повышенной и нормальной АР' : dr <= 2 ? 'ацидоз с повышенной АР' : 'АР-ацидоз + метаболический алкалоз'); dx.push('с повышенной анионной разницей'); }
       else if (hc < 22) dx.push('с нормальной анионной разницей (гиперхлоремический)');
     }
     formulas += calcDetails('Анионная разница и дельта-отношение', [
-      isN(ag) ? `АР без K = ${fmt(n('na'), 2)} − (${fmt(n('cl'), 2)} + ${fmt(hc, 2)}) = ${fmt(ag, 2)} ммоль/л` : 'Для анионной разницы нужны Na, Cl и HCO₃⁻ в ммоль/л.',
-      isN(ag) && isN(n('alb')) ? `АР с поправкой = ${fmt(ag, 2)} + 0,25 × (40 − ${fmt(n('alb'), 2)}) = ${fmt(agc, 2)} ммоль/л` : '',
-      isN(ag) && !isN(n('alb')) ? 'Альбумин не введён. В дальнейших вычислениях используется АР без поправки.' : '',
+      isN(ag) ? `АР без K = ${fmt(sampleN('na'), 2)} − (${fmt(sampleN('cl'), 2)} + ${fmt(hc, 2)}) = ${fmt(ag, 2)} ммоль/л` : 'Для анионной разницы нужны Na, Cl и HCO₃⁻ в ммоль/л.',
+      isN(ag) && isN(sampleN('alb')) ? `АР с поправкой = ${fmt(ag, 2)} + 0,25 × (40 − ${fmt(sampleN('alb'), 2)}) = ${fmt(agc, 2)} ммоль/л` : '',
+      isN(ag) && !isN(sampleN('alb')) ? 'Альбумин не введён. В дальнейших вычислениях используется АР без поправки.' : '',
       agc > 12 && hc < 24 ? `Дельта-отношение = (${fmt(agc, 2)} − 12) / (24 − ${fmt(hc, 2)}) ≈ ${fmt((agc - 12) / (24 - hc), 2)}` : ''
     ], ABG_SOURCE);
-    if (n('na') > 0 && n('cl') > 0) r += res('Na − Cl', fmt(n('na') - n('cl')), 'ммоль/л', '<a href="#cl">Хлор и время замеров</a>');
+    if (sampleN('na') > 0 && sampleN('cl') > 0) r += res('Na − Cl', fmt(sampleN('na') - sampleN('cl')), 'ммоль/л', '<a href="#cl">Хлор и время замеров</a>');
     h += `<div class="bigs">${big('Заключение', dx.length ? dx.join(', ') : (ph >= 7.35 && ph <= 7.45 ? 'pH в норме' : 'уточните данные'), '', `pH ${fmt(ph, 2)}${isN(pc) ? ' · PaCO₂ ' + fmt(pc) : ''}${isN(hc) ? ' · HCO₃⁻ ' + fmt(hc, 1) : ''}`, ph < 7.2 || ph > 7.55 ? 'bad' : ph < 7.35 || ph > 7.45 ? 'warn' : 'ok')}</div><div class="rs">${r}</div>`;
     h += formulas;
-    return h + bicarbonateOut();
+    return sec('Расчёт · артериальная проба ' + esc(sample.t), h) + bicarbonateOut();
   }
 });
 
@@ -3889,7 +4295,7 @@ A.pdel = b => {
 reg({
   id: 'about', g: '', t: 'О справочнике',
   view() {
-    return sec('', `<p>Версия ${APP_VER}. Карманный справочник анестезиолога-реаниматолога: расчёты по данным пациента, шкалы, подсказки по коррекции. Работает без интернета после установки на экран «Домой».</p><p><b>Как пользоваться.</b> Данные пациента (пол, возраст, рост, масса) вводятся один раз. Анализы и показатели вводятся за выбранные сутки (стрелки в шапке) и сами подставляются во все разделы: креатинин из «Почек» попадёт в SOFA и в дозы профилактики ВТЭО, дозы из «Вазопрессоров» — в SOFA-2.</p><p><b>Кумулятивный баланс</b> считается по всем суткам одной карты пациента. Для переноса на другое устройство — «Карта → Сохранить копию».</p><p><b>Важно.</b> Справочник не ставит диагноз и не назначает лечение. Дозы и пороги — ориентиры из рекомендаций; сверяйте с инструкцией, клиническими рекомендациями и протоколом отделения.</p>`) +
+    return sec('', `<p>Версия ${APP_VER}. Карманный справочник анестезиолога-реаниматолога: расчёты по данным пациента, шкалы, подсказки по коррекции. Для работы без сети откройте приложение с экрана «Домой» при подключении к интернету и дождитесь в «Разделах» отметки «Готово к работе без интернета».</p><p><b>Как пользоваться.</b> Данные пациента (пол, возраст, рост, масса) вводятся один раз. Анализы и показатели вводятся за выбранные сутки (стрелки в шапке) и сами подставляются во все разделы: креатинин из «Почек» попадёт в SOFA и в дозы профилактики ВТЭО, дозы из «Вазопрессоров» — в SOFA-2.</p><p><b>Кумулятивный баланс</b> считается по всем суткам одной карты пациента. Для переноса на другое устройство — «Карта → Сохранить копию».</p><p><b>Важно.</b> Справочник не ставит диагноз и не назначает лечение. Дозы и пороги — ориентиры из рекомендаций; сверяйте с инструкцией, клиническими рекомендациями и протоколом отделения.</p>`) +
       sec('Как отмечены источники', `<p><span class="bdg ru">КР РФ</span> — положение взято из российских клинических рекомендаций (Минздрав, ФАР, НАСКИ). <span class="bdg ra">Алгоритмы СД</span> — «Алгоритмы специализированной медицинской помощи больным СД» (12-й вып., 2025): отражают ключевые позиции КР по диабету, но юридически приоритетны сами КР. <span class="bdg no">Иной источник</span> — другой документ, публикация или расчёт приложения. «МР РФ» — методические рекомендации.</p><p class="mini">Приказ Минздрава № 1134н (действует до 31.12.2026) и заменяющий его № 730н (с 01.01.2027) регулируют обследование реципиента и пробы на совместимость, но порогов для трансфузии не содержат.</p>`) +
       sec('Российские рекомендации, на которые опирается справочник', `<ul class="src-list">${Object.values(RU).map(t => `<li>${t}</li>`).join('')}</ul>`) +
       sec('Международные источники (где российских нет)', `<ul class="src-list"><li>SOFA-2: Ranzani и др., JAMA 2025</li><li>APACHE II: Knaus и др., 1985; qSOFA: Seymour и др., 2016</li><li>KDIGO AKI 2012; CKD-EPI 2021</li><li>ESPEN ICU 2019/2023; ASPEN/SCCM; NICE CG32</li><li>Гипонатриемия: европейские рекомендации 2014; гиперкалиемия: UK Kidney Association 2023</li><li>BICAR-ICU, Lancet 2018</li><li>AABB/ICTMG: тромбоциты 2025; AABB: эритроциты 2023; TRAIN, MINT</li><li>SCCM/ASHP: стресс-язвы 2024; SSC 2021</li><li>CDC: внутрисосудистые катетеры; ESAIC/ASRA: нейроаксиальная анестезия</li></ul>`);
@@ -4648,6 +5054,7 @@ A.obsEd = x => {
   const pt = x.dataset.id ? d.h[k].find(z => z.id === x.dataset.id) : d.h[k].find(z => (z.t || '') === t); if (!pt) return;
   dlg(`<h3>${lab(k)}</h3><div class="grid"><label class="fld"><span class="fl">Время</span><span class="fi"><input type="time" id="oe_t" value="${pt.t || ''}"></span></label><label class="fld"><span class="fl">Значение</span><span class="fi"><input type="text" inputmode="decimal" id="oe_v" data-measurement="${k}" value="${String(k === 'fio2' ? fio2Percent(pt.v) : pt.v).replace('.', ',')}"></span></label>${BPK.has(k) ? `<label class="fld w"><span class="fl">Вазопрессоры в этот момент</span><span class="fi"><input type="text" id="oe_vp" value="${esc(pt.vp || '')}"></span></label>` : ''}</div>`,
     [{ t: 'Удалить', cls: 'danger', f: () => { d.h[k].splice(d.h[k].indexOf(pt), 1); if (!d.h[k].length) { delete d.h[k]; delete d.f[k]; } else syncF(d, k); save(); render(true); } }, { t: 'Отмена', cls: 'ghost' }, { t: 'Сохранить', f: () => { const input = $('#oe_v'); const v = k === 'fio2' ? fio2Percent(parse(input.value)) : parse(input.value); if (!isN(v)) { $('#dlg').hidden = false; validNumber($('#oe_v')); $('#oe_v').reportValidity(); return; } pt.v = v; pt.t = $('#oe_t').value || ''; pt.ts = pt.ts || 1; if ($('#oe_vp')) pt.vp = $('#oe_vp').value.trim(); syncF(d, k); save(); render(true); } }]);
+  updateLabFlags();
 };
 function tChart(pts, unit) {
   const W = 360, H = 120, pl = 26, pr = 26, pt = 18, pb = 18;
@@ -6795,7 +7202,7 @@ const HELP = [
     '«Карта пациента» — Excel и PDF для печати. Переключатель «Обезличить при выгрузке» заменит ФИО инициалами и уберёт № истории и койку.']],
   ['Хранение и перенос', [
     'Все данные хранятся только на этом устройстве, на сервер ничего не отправляется. Регулярно сохраняйте резервную копию: «Перенос и резервная копия» → файл .json — его же можно открыть на другом устройстве.',
-    'Чтобы приложение работало без интернета и открывалось как обычное: iPhone — Safari → «Поделиться» → «На экран „Домой“»; Android — Chrome → «Установить приложение».']],
+    'Чтобы приложение работало без интернета и открывалось как обычное: iPhone — Safari → «Поделиться» → «На экран „Домой“»; Android — Chrome → «Установить приложение». Затем откройте приложение с иконки при подключении к сети. В «Разделах» под поиском дождитесь надписи «Готово к работе без интернета». Внешние ссылки требуют сети. Офлайн-копия приложения не заменяет резервную копию карт.']],
   ['Под своё отделение', [
     '«Настройки отделения» (по желанию): разведения вазопрессоров и седации по умолчанию, начало смены, единицы ЦВД, инсулин, лишние разделы скрыть. Профиль можно сохранить файлом и раздать коллегам.']],
   ['Источники', [
@@ -8855,8 +9262,7 @@ reg({
   id:'phos', g:'Электролиты и КОС', t:'Фосфор', s:'лабораторный референс и пересчёт назначенного фосфата',
   sum() { const v = n('phos'); return v > 0 ? `P ${fmt(v, 2)}` : ''; },
   view() {
-    return sec('Измерение и референс', grid(num('phos'),num('ph_lo',{l:'Нижняя граница лаборатории',u:'ммоль/л'}),
-      num('ph_hi',{l:'Верхняя граница лаборатории',u:'ммоль/л'}),num('cr'),num('cai'))) +
+    return sec('Измерения и референсы · нажмите диапазон', grid(num('phos'),num('cr'),num('cai'))) +
       extraPanel('phosphateDose','Пересчёт по маркировке препарата','Назначенный фосфат и содержание натрия', grid(num('ph_dose',{l:'Назначено фосфата',u:'ммоль'}),
         num('ph_conc',{l:'Фосфат по маркировке',u:'ммоль/мл'}),
         num('ph_sodium',{l:'Натрий по маркировке, если указан',u:'ммоль/мл'})) +
@@ -8864,14 +9270,14 @@ reg({
       '<div id="out"></div>';
   },
   out() {
-    const value = n('phos'), lo = n('ph_lo'), hi = n('ph_hi');
+    const value = n('phos'), r=labInterval('phos'), lo=r?.lo, hi=r?.hi;
     const dose = n('ph_dose'), concentration = n('ph_conc'), sodium = n('ph_sodium');
     const hasReference = lo > 0 && hi > lo;
     let h = value > 0 ? res('Измеренный фосфор',fmt(value, 3),'ммоль/л',observationSource('phos')) : '';
     if (value > 0 && hasReference) {
       const status = value < lo ? 'Ниже референса' : value > hi ? 'Выше референса' : 'В пределах референса';
-      h += res('Сравнение с диапазоном лаборатории',status,'',`${fmt(lo, 3)}–${fmt(hi, 3)} ммоль/л`);
-    } else h += call('Для сравнения укажите результат и обе границы референса лаборатории.');
+      h += res(r.title+' · '+r.mode,status,'',`${fmt(lo, 3)}–${fmt(hi, 3)} ммоль/л`);
+    } else h += call('Для сравнения нужны результат и корректный референс. Встроенные интервалы только для взрослых.');
     const converted = phosphateConversion(dose, concentration, sodium);
     if (converted) {
       const {volume, sodium:totalNa} = converted;
@@ -11229,14 +11635,42 @@ document.getElementById('dsel').addEventListener('change', e => { if (e.target.v
 try { if (navigator.storage && navigator.storage.persist && window.top === window.self) navigator.storage.persisted().then(ok => ok ? (persistState = 'разрешено') : navigator.storage.persist().then(g => { persistState = g ? 'разрешено' : 'не разрешено браузером'; })).catch(() => { }); } catch (e) { }
 go(location.hash.slice(1) || 'home');
 
-const BUILD = '2350771230';
+const BUILD = '8f75204bfe';
 if ('serviceWorker' in navigator && window.isSecureContext && window.top === window.self) {
-  navigator.serviceWorker.register('sw.js').then(reg => {
+  const sw = navigator.serviceWorker;
+  const offlineFail = 'Офлайн-копия не подтверждена. Откройте приложение с интернетом.';
+  let checkId = 0;
+  function offlineStatus(text) {
+    offlineText = text;
+    const label = document.getElementById('offlineStatus');
+    if (label) label.textContent = text;
+  }
+  function checkOffline() {
+    const id = ++checkId, worker = sw.controller;
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => finish(offlineFail), 15000);
+    function finish(text) {
+      clearTimeout(timer);
+      channel.port1.close();
+      if (checkId === id) offlineStatus(text);
+    }
+    if (!worker) return;
+    channel.port1.onmessage = event => finish(event.data === BUILD
+      ? 'Готово к работе без интернета'
+      : event.data ? 'Версия обновилась. После сохранения закройте и снова откройте приложение.' : offlineFail);
+    try { worker.postMessage('offline-check', [channel.port2]); } catch (_) { finish(offlineFail); }
+  }
+  offlineStatus('Проверяем офлайн-копию…');
+  checkOffline();
+  sw.addEventListener('controllerchange', checkOffline);
+  window.addEventListener('online', checkOffline);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkOffline(); });
+  sw.register('sw.js', {updateViaCache:'none'}).then(reg => {
     const show = w => { if (!w) return; const u = document.getElementById('upd'); u.hidden = false; document.getElementById('updGo').onclick = async () => { await finishInput(); if (!dirty && !writeConflict) w.postMessage('skip'); }; document.getElementById('updX').onclick = () => u.hidden = true; };
     if (reg.waiting && navigator.serviceWorker.controller) show(reg.waiting);
     reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) show(w); }); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => { }); });
-  }).catch(() => { });
+  }).catch(() => { if (!sw.controller) offlineStatus(offlineFail); });
   let controlled = Boolean(navigator.serviceWorker.controller), reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', async () => {
     // При первой установке открыта уже загруженная версия.
@@ -11247,6 +11681,10 @@ if ('serviceWorker' in navigator && window.isSecureContext && window.top === win
     reloading = true;
     location.reload();
   });
+} else {
+  offlineText = 'Для офлайн-режима откройте приложение в отдельном окне по HTTPS.';
+  const label = document.getElementById('offlineStatus');
+  if (label) label.textContent = offlineText;
 }
 
 }

@@ -1,4 +1,5 @@
 /* Главная, пациент, почки */
+let offlineText = '';
 const ICON = {
   'Пациент': '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0"/>',
   'Шкалы': '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
@@ -18,6 +19,7 @@ reg({
     let h = '';
     h += `<div class="hsrch"><input type="search" id="hs" placeholder="Показатель, шкала, раздел" autocomplete="off" aria-label="Поиск по приложению"><a class="btn" href="#quick">+ Замер</a></div>
       <div id="hres">${findStart()}</div>`;
+    h += `<p class="mini hlink" id="offlineStatus" role="status">${offlineText}</p>`;
     h += workspaceActions()+deskVitals();
     if(!realCards)h += backupBanner();
     if (p.day !== today()) h += `<div class="call info bb">Вы смотрите сутки <b>${dRu(p.day)}</b> — данные вносятся в них. <button type="button" class="btn sm" data-a="dayToday">К сегодняшним</button></div>`;

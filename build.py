@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Сборка: dist/artifact/index.html (для claude.ai) и dist/pwa/ (для GitHub Pages)."""
-import os, re, json, hashlib, shutil, zipfile
+import os, re, json, hashlib, shutil, zipfile, base64
 from PIL import Image, ImageDraw
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -14,10 +14,10 @@ ver = re.search(r"APP_VER = '([^']+)'", js).group(1)
 css = rd('style.css')
 tpl = rd('template.html')
 
-def page(pwa):
+def page(pwa, worker=None):
     h = tpl.replace('/*CSS*/', css).replace('/*JS*/', js)
     if pwa:
-        build = hashlib.sha1((h + SW_REG + SW).encode()).hexdigest()[:10]
+        build = hashlib.sha1((h + SW_REG + (worker or SW)).encode()).hexdigest()[:10]
         h = h.replace('<!--PWA-->', '<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" href="icon-192.png">')
         h = h.replace('/*SW*/', SW_REG.replace('__BUILD__', build))
         return h, build
@@ -26,12 +26,40 @@ def page(pwa):
 SW_REG = r"""
 const BUILD = '__BUILD__';
 if ('serviceWorker' in navigator && window.isSecureContext && window.top === window.self) {
-  navigator.serviceWorker.register('sw.js').then(reg => {
+  const sw = navigator.serviceWorker;
+  const offlineFail = 'Офлайн-копия не подтверждена. Откройте приложение с интернетом.';
+  let checkId = 0;
+  function offlineStatus(text) {
+    offlineText = text;
+    const label = document.getElementById('offlineStatus');
+    if (label) label.textContent = text;
+  }
+  function checkOffline() {
+    const id = ++checkId, worker = sw.controller;
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => finish(offlineFail), 15000);
+    function finish(text) {
+      clearTimeout(timer);
+      channel.port1.close();
+      if (checkId === id) offlineStatus(text);
+    }
+    if (!worker) return;
+    channel.port1.onmessage = event => finish(event.data === BUILD
+      ? 'Готово к работе без интернета'
+      : event.data ? 'Версия обновилась. После сохранения закройте и снова откройте приложение.' : offlineFail);
+    try { worker.postMessage('offline-check', [channel.port2]); } catch (_) { finish(offlineFail); }
+  }
+  offlineStatus('Проверяем офлайн-копию…');
+  checkOffline();
+  sw.addEventListener('controllerchange', checkOffline);
+  window.addEventListener('online', checkOffline);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkOffline(); });
+  sw.register('sw.js', {updateViaCache:'none'}).then(reg => {
     const show = w => { if (!w) return; const u = document.getElementById('upd'); u.hidden = false; document.getElementById('updGo').onclick = async () => { await finishInput(); if (!dirty && !writeConflict) w.postMessage('skip'); }; document.getElementById('updX').onclick = () => u.hidden = true; };
     if (reg.waiting && navigator.serviceWorker.controller) show(reg.waiting);
     reg.addEventListener('updatefound', () => { const w = reg.installing; w && w.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) show(w); }); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => { }); });
-  }).catch(() => { });
+  }).catch(() => { if (!sw.controller) offlineStatus(offlineFail); });
   let controlled = Boolean(navigator.serviceWorker.controller), reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', async () => {
     // При первой установке открыта уже загруженная версия.
@@ -42,53 +70,14 @@ if ('serviceWorker' in navigator && window.isSecureContext && window.top === win
     reloading = true;
     location.reload();
   });
+} else {
+  offlineText = 'Для офлайн-режима откройте приложение в отдельном окне по HTTPS.';
+  const label = document.getElementById('offlineStatus');
+  if (label) label.textContent = offlineText;
 }
 """
 
-SW = r"""const SCOPE = new URL(self.registration.scope);
-const PREFIX = 'icu-pwa:' + SCOPE.href + ':';
-const CACHE = PREFIX + '__BUILD__';
-const LEGACY_CACHE = /^icu-[a-f0-9]{10}$/;
-const FILES = ['./', './index.html', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
-const PATHS = new Set(FILES.map(file => new URL(file, SCOPE).pathname));
-
-self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(file =>
-    new Request(new URL(file + '?v=__BUILD__', SCOPE), {cache:'reload'})
-  ))));
-});
-self.addEventListener('activate', event => {
-  event.waitUntil((async () => {
-    for (const key of await caches.keys()) {
-      if (key === CACHE) continue;
-      if (key.startsWith(PREFIX)) {
-        await caches.delete(key);
-      } else if (LEGACY_CACHE.test(key)) {
-        const cache = await caches.open(key);
-        const requests = await cache.keys();
-        if (requests.length && requests.every(request => {
-          const url = new URL(request.url);
-          return url.origin === SCOPE.origin && PATHS.has(url.pathname);
-        })) await caches.delete(key);
-      }
-    }
-    await self.clients.claim();
-  })());
-});
-self.addEventListener('message', event => {
-  if (event.data === 'skip') event.waitUntil(self.skipWaiting());
-});
-self.addEventListener('fetch', event => {
-  const request = event.request;
-  if (request.method !== 'GET') return;
-  const url = new URL(request.url);
-  if (url.origin === SCOPE.origin && PATHS.has(url.pathname)) {
-    event.respondWith(caches.open(CACHE).then(async cache =>
-      await cache.match(request,{ignoreSearch:true}) || fetch(request)
-    ));
-  }
-});
-"""
+SW = rd('pwa-worker.js')
 
 def icon(size, path):
     s = size * 4
@@ -111,13 +100,21 @@ def main():
     os.makedirs(os.path.join(out, 'artifact')); pw = os.path.join(out, 'pwa'); os.makedirs(pw)
     art, _ = page(False)
     open(os.path.join(out, 'artifact', 'index.html'), 'w', encoding='utf-8').write(art)
-    h, build = page(True)
-    open(os.path.join(pw, 'index.html'), 'w', encoding='utf-8').write(h)
-    open(os.path.join(pw, 'sw.js'), 'w', encoding='utf-8').write(SW.replace('__BUILD__', build))
     man = {"name": "Справочник анестезиолога-реаниматолога", "short_name": "ОРИТ", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#f4f6f6", "theme_color": "#0a6b6b", "lang": "ru",
            "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}]}
     open(os.path.join(pw, 'manifest.webmanifest'), 'w', encoding='utf-8').write(json.dumps(man, ensure_ascii=False, indent=1))
     for sz in (180, 192, 512): icon(sz, os.path.join(pw, f'icon-{sz}.png'))
+    assets = {}
+    for name in ('manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'):
+        with open(os.path.join(pw, name), 'rb') as asset:
+            assets[name] = base64.b64encode(asset.read()).decode('ascii')
+    worker = SW.replace('__STATIC_ASSETS__', json.dumps(assets))
+    h, build = page(True, worker)
+    with open(os.path.join(pw, 'index.html'), 'wb') as target:
+        target.write(h.encode())
+    worker = worker.replace('__BUILD__', build).replace('__SHELL_SHA256__', hashlib.sha256(h.encode()).hexdigest())
+    with open(os.path.join(pw, 'sw.js'), 'w', encoding='utf-8') as target:
+        target.write(worker)
     shutil.copy(os.path.join(ROOT, 'README.md'), os.path.join(pw, 'README.md'))
     open(os.path.join(pw, '.nojekyll'), 'w').write('')
     zp = os.path.join(out, f'icu-pwa-v{ver}.zip')

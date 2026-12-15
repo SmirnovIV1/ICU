@@ -141,6 +141,7 @@ A.obsEd = x => {
   const pt = x.dataset.id ? d.h[k].find(z => z.id === x.dataset.id) : d.h[k].find(z => (z.t || '') === t); if (!pt) return;
   dlg(`<h3>${lab(k)}</h3><div class="grid"><label class="fld"><span class="fl">Время</span><span class="fi"><input type="time" id="oe_t" value="${pt.t || ''}"></span></label><label class="fld"><span class="fl">Значение</span><span class="fi"><input type="text" inputmode="decimal" id="oe_v" data-measurement="${k}" value="${String(k === 'fio2' ? fio2Percent(pt.v) : pt.v).replace('.', ',')}"></span></label>${BPK.has(k) ? `<label class="fld w"><span class="fl">Вазопрессоры в этот момент</span><span class="fi"><input type="text" id="oe_vp" value="${esc(pt.vp || '')}"></span></label>` : ''}</div>`,
     [{ t: 'Удалить', cls: 'danger', f: () => { d.h[k].splice(d.h[k].indexOf(pt), 1); if (!d.h[k].length) { delete d.h[k]; delete d.f[k]; } else syncF(d, k); save(); render(true); } }, { t: 'Отмена', cls: 'ghost' }, { t: 'Сохранить', f: () => { const input = $('#oe_v'); const v = k === 'fio2' ? fio2Percent(parse(input.value)) : parse(input.value); if (!isN(v)) { $('#dlg').hidden = false; validNumber($('#oe_v')); $('#oe_v').reportValidity(); return; } pt.v = v; pt.t = $('#oe_t').value || ''; pt.ts = pt.ts || 1; if ($('#oe_vp')) pt.vp = $('#oe_vp').value.trim(); syncF(d, k); save(); render(true); } }]);
+  updateLabFlags();
 };
 function tChart(pts, unit) {
   const W = 360, H = 120, pl = 26, pr = 26, pt = 18, pb = 18;

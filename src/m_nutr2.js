@@ -400,8 +400,7 @@ reg({
   id:'phos', g:'Электролиты и КОС', t:'Фосфор', s:'лабораторный референс и пересчёт назначенного фосфата',
   sum() { const v = n('phos'); return v > 0 ? `P ${fmt(v, 2)}` : ''; },
   view() {
-    return sec('Измерение и референс', grid(num('phos'),num('ph_lo',{l:'Нижняя граница лаборатории',u:'ммоль/л'}),
-      num('ph_hi',{l:'Верхняя граница лаборатории',u:'ммоль/л'}),num('cr'),num('cai'))) +
+    return sec('Измерения и референсы · нажмите диапазон', grid(num('phos'),num('cr'),num('cai'))) +
       extraPanel('phosphateDose','Пересчёт по маркировке препарата','Назначенный фосфат и содержание натрия', grid(num('ph_dose',{l:'Назначено фосфата',u:'ммоль'}),
         num('ph_conc',{l:'Фосфат по маркировке',u:'ммоль/мл'}),
         num('ph_sodium',{l:'Натрий по маркировке, если указан',u:'ммоль/мл'})) +
@@ -409,14 +408,14 @@ reg({
       '<div id="out"></div>';
   },
   out() {
-    const value = n('phos'), lo = n('ph_lo'), hi = n('ph_hi');
+    const value = n('phos'), r=labInterval('phos'), lo=r?.lo, hi=r?.hi;
     const dose = n('ph_dose'), concentration = n('ph_conc'), sodium = n('ph_sodium');
     const hasReference = lo > 0 && hi > lo;
     let h = value > 0 ? res('Измеренный фосфор',fmt(value, 3),'ммоль/л',observationSource('phos')) : '';
     if (value > 0 && hasReference) {
       const status = value < lo ? 'Ниже референса' : value > hi ? 'Выше референса' : 'В пределах референса';
-      h += res('Сравнение с диапазоном лаборатории',status,'',`${fmt(lo, 3)}–${fmt(hi, 3)} ммоль/л`);
-    } else h += call('Для сравнения укажите результат и обе границы референса лаборатории.');
+      h += res(r.title+' · '+r.mode,status,'',`${fmt(lo, 3)}–${fmt(hi, 3)} ммоль/л`);
+    } else h += call('Для сравнения нужны результат и корректный референс. Встроенные интервалы только для взрослых.');
     const converted = phosphateConversion(dose, concentration, sodium);
     if (converted) {
       const {volume, sodium:totalNa} = converted;

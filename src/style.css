@@ -373,3 +373,29 @@ details.extraPanel{border-radius:var(--r);border:1px solid var(--line);backgroun
 
 /* Общая очередь задач поста */
 .wardHourGroup + .wardHourGroup{margin-top:14px}.wardHourGroup h4{margin:8px 0}.wardHourGroup .rl{min-width:0;overflow-wrap:anywhere}.wardHourGroup .rl>b,.wardHourGroup .rl>small{display:block}.wardHourGroup .btn{flex-shrink:0}
+
+/* Laboratory references and comparison: not alarm/decision limits. */
+.fld small.labRef{display:block;color:var(--mut);margin:2px 0 1px}
+.labRef a{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:4px;padding:5px 7px;border-radius:8px;color:var(--acc);background:var(--acc2);width:fit-content;max-width:100%;text-decoration:none}
+.labRef a:hover span,.labRef a:focus-visible span{text-decoration:underline}
+.labRef a strong{font-size:14px;font-variant-numeric:tabular-nums}
+.labRef a span{font-size:11px;text-decoration:underline}
+.labRef>a+span{display:block;margin:2px 0 0 1px;font-size:11px}
+.fld[data-lab-flag] .fi{border:2px solid var(--bad);padding:0 9px;background:var(--badb)}
+.fld small.labFlag{font-weight:600}.fld[data-lab-flag] small.labFlag{color:var(--bad);font-weight:700}
+.labFlag[hidden]{display:none}
+.gasRow{margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:10px}
+.gasRow .row{align-items:center;margin-bottom:6px;gap:6px}
+.gasRow .row small{color:var(--mut)}
+.gasTokens{display:flex;flex-wrap:wrap;gap:4px}
+.gasToken{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:4px 6px;font-size:12px}
+.gasToken small{display:block;color:var(--mut);font-size:11px}
+.gasToken.gasOut,.gasDraft.gasOut .fi{border:2px solid var(--bad);background:var(--badb)}
+.gasToken .gasFlag,.gasDraft .gasFlag{color:var(--bad);font-weight:700}
+.gasHistory{margin-top:8px}
+.gasDraft .gasRefText{color:var(--acc);font-weight:600}
+.qrow small.labRef,.qrow small.labFlag{grid-column:1/-1;color:var(--mut);font-size:12px}
+.qrow small.labRef{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.qrow[data-lab-flag] .fi{border:2px solid var(--bad);background:var(--badb)}
+.qrow[data-lab-flag] small.labFlag{color:var(--bad);font-weight:700}
+.labRef .labMatch{display:block;color:var(--acc);font:inherit;font-size:12px;line-height:1.35;background:none;text-decoration:underline;text-align:left;padding:5px 0;white-space:normal}
